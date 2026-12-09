@@ -3,6 +3,31 @@
 You are an AI agent. Your job: make recurring Codex capacity interruptions stop for your user, or
 prove the problem is out of scope. Follow the steps in order. Do not improvise file edits.
 
+## 0. Read order and repository map
+
+Read this file top to bottom first. For the user-facing explanation and the explicit comparison with
+the upstream relay, read `README.md` sections **The error in one paragraph**, **Upstream vs this
+build**, and **What this does not fix**. A machine-readable index is in `llms.txt`. Chinese users:
+`docs/fix-runbook.zh-CN.md` mirrors this runbook.
+
+| Path | What it is | May you run it? |
+| --- | --- | --- |
+| `relay/relay.py` | The shim. Single file, stdlib only. | Run it; edit only for development tasks. |
+| `scripts/install*.ps1`, `install-*.sh` | Platform installers. | Run as this runbook says. |
+| `scripts/uninstall*.ps1`, `uninstall-*.sh` | Reversible removal. | Run as this runbook says. |
+| `scripts/configure_codex.py` | Config splicer used by the installers. | Do not edit or call with invented arguments. |
+| `tools/verify_fix.py` | Offline end-to-end proof. | Run it; treat it as a black box. |
+| `tests/` | Stdlib test suite. | Run it for development. |
+| `dashboard/server.py` | Optional log dashboard. | Run only on request. |
+| `skills/codex-overload-fix/SKILL.md` | Agent Skill entry. | Read; install only if asked. |
+| `docs/fix-runbook.zh-CN.md` | Chinese mirror of this runbook. | Read. |
+| `docs/contributing.md` | Development conventions. | Read only for development. |
+| `LICENSE` | MIT with the original copyright. | Never edit. |
+
+Runtime state is outside the repository: Windows `%USERPROFILE%\.codex-overload-fix` (launchers,
+identity key, `relay.log`), Unix the installer's state directory. Config is `$CODEX_HOME/config.toml`
+or `~/.codex/config.toml`.
+
 ## 1. Scope check (do this first)
 
 This repository applies **only** when the user reports all of:
@@ -14,6 +39,10 @@ This repository applies **only** when the user reports all of:
 It does **not** apply to: expired login (401), exhausted usage quota (a limit/quota message, not
 "capacity"), context-length errors, network failure, model quality complaints, or other providers.
 If the report does not match, stop and say why.
+
+If the user already runs the upstream relay and is satisfied, do not replace it for its own sake.
+This build exists for the remaining silent-drop case (HTTP 200, empty `Content-Type`, placeholder
+prelude, early EOF, oversized `Retry-After`), not as a competitor.
 
 Cause in one sentence: the capacity rejection arrives as an `error` event
 (`code: "server_is_overloaded"`) inside an HTTP **200** SSE stream, often after a placeholder-only
@@ -158,7 +187,20 @@ unless the user asks.
 3. User has fully restarted Codex and confirms a normal turn answered without the capacity message.
 4. The previously failing `/compact` (or long turn) completed.
 
-## 10. What this does not fix (state this plainly)
+## 10. Reporting back (template)
+
+Use this shape, and fill in only what you actually verified:
+
+- **Scope:** matched, or not matched (with the reason).
+- **Proof:** paste the three scenario lines and `VERIFY: PASS`.
+- **Installed:** yes/no; port; config path; backup path; log path.
+- **Needs the user:** fully restart Codex, then open a new conversation and retry `/compact`.
+- **Undo:** the exact uninstall command for this OS.
+- **Limits:** stopgap; no quota, login, network, or model-quality fix; post-commit failures belong
+  to the client.
+- **Not claimed:** live success until the user confirms a normal turn after restart.
+
+## 11. What this does not fix (state this plainly)
 
 - It does not create server capacity, improve model quality, raise quota, or change routing.
 - It is a stopgap: it suppresses the interruption, not the cause. The other half is free — shorter
@@ -168,13 +210,13 @@ unless the user asks.
 - Failures after the first output token are the client's, not the relay's; the relay will not replay
   committed output.
 
-## 11. Repo development and releases
+## 12. Repo development and releases
 
 Contributor rules (TOML splicing, uninstall ordering, Windows launcher/no-console-window rules,
 watchdog launch via WMI, release zip building) are in [docs/contributing.md](docs/contributing.md).
 Tests: `python -m unittest discover -s tests`.
 
-## 12. Attribution and license
+## 13. Attribution and license
 
 This is a standalone build of [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)
 (MIT), including the December 9, 2026 silent-drop fix. Original copyright notices are retained in

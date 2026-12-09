@@ -19,8 +19,12 @@ Based on [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overl
   reproduces hidden overload + silent EOF + post-commit drop; prints `VERIFY: PASS`/`FAIL` and exits
   non-zero on failure. `--installed` reports the configured base URL and listener reachability.
 - `docs/fix-runbook.zh-CN.md` — Chinese fix runbook mirroring `AGENTS.md`.
-- `AGENTS.md` rewritten as a deterministic AI runbook (scope, safety, install, verify, decision
-  table, success criteria).
+- `AGENTS.md` rewritten as a deterministic AI runbook (scope, safety, repository map, install,
+  verify, decision table, success criteria, reporting template).
+- `llms.txt` — machine-readable index for AI tools: canonical instructions, proof commands, hard
+  constraints, and key files.
+- README sections "For AI agents and coding assistants" / "面向 AI 代理与编程助手" — fixed reading
+  order, authorization and verification steps, and honest reporting rules.
 - `docs/contributing.md` — contributor conventions moved out of `AGENTS.md`.
 
 ### Verified

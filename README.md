@@ -44,6 +44,34 @@
 
 <br>
 
+## For AI agents and coding assistants
+
+If a user points you at this repository, follow a fixed path instead of exploring at random:
+
+1. **Read [AGENTS.md](AGENTS.md) top to bottom.** It is the canonical runbook: scope, safety rules,
+   exact commands, expected output, decision table, success criteria, and a reporting template.
+   Machine-readable index for tools that consume one: [llms.txt](llms.txt). Chinese mirror:
+   [docs/fix-runbook.zh-CN.md](docs/fix-runbook.zh-CN.md).
+2. **Prove the checkout before touching config:** `python tools/verify_fix.py`. Require the final
+   `VERIFY: PASS` and exit code 0. On failure, stop and report the output.
+3. **Ask for authorization** before editing config or registering autostart, unless the user already
+   asked for installation. State that the relay forwards Codex's existing auth headers to the
+   official endpoint and that the install keeps the built-in `openai` provider.
+4. **Install with the bundled installer** for the platform. Do not hand-write `config.toml`, do not
+   create an `openai-retry` provider, and do not kill processes holding port 8787.
+5. **Verify the install:** `python tools/verify_fix.py --installed` must show the configured
+   `openai_base_url` and a reachable listener.
+6. **Hand back the restart step:** the user must fully quit and reopen Codex before the config is
+   read. Then a new conversation and a retry of the failed `/compact`.
+7. **Report only what you verified:** scope match, proof lines, install/backup/log paths, undo
+   command, and the honest limits. Do not claim a live fix until the user confirms it.
+
+If the problem is a 401, exhausted quota, context-length error, network failure, or model quality,
+stop: this repository does not address it. If the user already runs the upstream relay and is happy
+with it, do not replace it — this build exists for the remaining silent-drop case.
+
+<br>
+
 ## In action, in words
 
 The upstream README had screenshots. I am not going to ship someone else's desktop, so here is the

@@ -1,0 +1,49 @@
+# Codex "Selected model is at capacity" Fix
+
+> A local, stdlib-only retry relay for recurring Codex capacity interruptions (`Selected model is at
+> capacity`, `Reconnecting… /5`, `/compact` failures). It retries only before output begins,
+> including HTTP 200 silent drops with an empty Content-Type, placeholder-only preludes, early EOF,
+> and oversized Retry-After hints. Standalone build of NewBeeM4n/codex-overload-fix (MIT).
+
+Canonical agent instructions: https://github.com/ezydong924/codex-at-capacity-fix/blob/main/AGENTS.md
+Chinese runbook: https://github.com/ezydong924/codex-at-capacity-fix/blob/main/docs/fix-runbook.zh-CN.md
+
+## Apply the fix (AI agents)
+
+- Read AGENTS.md first and follow it in order. Do not improvise config edits.
+- Prove the checkout offline: `python tools/verify_fix.py` → final line `VERIFY: PASS`, exit code 0.
+  If it fails, stop and report; do not install.
+- Install only with the bundled installer after user authorization:
+  `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1` (Windows),
+  `bash scripts/install-mac.sh` (macOS), `bash scripts/install-linux.sh` (Linux).
+- Verify the installation: `python tools/verify_fix.py --installed` (base URL + listener reachability).
+- Ask the user to fully restart Codex, then open a new conversation and retry the failed `/compact`.
+- Report the proof, backup path, log path, exact undo command, and honest limits. Claim live success
+  only after user confirmation.
+
+## Hard constraints
+
+- Scope is capacity errors only. Not for 401/login, exhausted quota, context-length errors, network
+  failure, model quality, or other providers.
+- Never read or print auth.json, tokens, full request bodies, or session databases.
+- Never hand-edit or library-rewrite config.toml. Use scripts/configure_codex.py via the installers.
+- Keep the built-in `openai` provider; do not create an `openai-retry` provider.
+- Do not kill unknown processes if port 8787 is occupied; report it.
+- The relay retries only before the first output token; post-commit failures belong to the client.
+- Prefer the upstream relay (https://github.com/NewBeeM4n/codex-overload-fix) if it already works for
+  the user; this build exists for the silent-drop gap it did not cover.
+
+## Key files
+
+- [AGENTS.md](https://github.com/ezydong924/codex-at-capacity-fix/blob/main/AGENTS.md): deterministic runbook, decision table, success criteria, reporting template.
+- [README.md](https://github.com/ezydong924/codex-at-capacity-fix/blob/main/README.md): symptoms, error analysis, upstream-vs-this-build benchmark, install, limitations.
+- [tools/verify_fix.py](https://github.com/ezydong924/codex-at-capacity-fix/blob/main/tools/verify_fix.py): offline end-to-end verifier.
+- [relay/relay.py](https://github.com/ezydong924/codex-at-capacity-fix/blob/main/relay/relay.py): the relay. Single file, Python 3.9+, stdlib only.
+- [skills/codex-overload-fix/SKILL.md](https://github.com/ezydong924/codex-at-capacity-fix/blob/main/skills/codex-overload-fix/SKILL.md): installable Skill entry.
+- [docs/silent-overload-streams.md](https://github.com/ezydong924/codex-at-capacity-fix/blob/main/docs/silent-overload-streams.md): the HTTP 200 empty-Content-Type failure mode.
+- [docs/findings.md](https://github.com/ezydong924/codex-at-capacity-fix/blob/main/docs/findings.md): historical measurements (one machine, one account).
+- [CHANGELOG.md](https://github.com/ezydong924/codex-at-capacity-fix/blob/main/CHANGELOG.md): what changed in this build.
+
+## License
+
+MIT. Original copyright notices retained in LICENSE. Not affiliated with OpenAI.
