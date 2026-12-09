@@ -1,94 +1,177 @@
 <br>
 
-<h1 align="center">Codex “Selected model is at capacity” Fix</h1>
+<h1 align="center">Codex “Selected model is at capacity”</h1>
 
-<p align="center"><strong>Stops the loop behind <code>Selected model is at capacity. Please try a different model.</code> and <code>Reconnecting… /5</code>.</strong></p>
-
-<p align="center">A local relay that retries only before output begins, including HTTP 200 silent drops, empty <code>Content-Type</code>, and 319 s <code>Retry-After</code> hints.</p>
+<p align="center"><strong>The error is not what it says. Someone else already fixed most of it. This is the part that still broke for me.</strong></p>
 
 <p align="center"><sub>Local only &nbsp; / &nbsp; Python 3.9+ &nbsp; / &nbsp; stdlib only &nbsp; / &nbsp; Windows · macOS · Linux &nbsp; / &nbsp; MIT</sub></p>
 
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#verify-the-fix">Verify</a> · <a href="AGENTS.md">AI runbook</a> · <a href="docs/fix-runbook.zh-CN.md">中文手册</a> · <a href="CHANGELOG.md">Changelog</a></p>
+<p align="center"><a href="#the-short-version">Short version</a> · <a href="#the-debt-newbeem4ns-relay">The debt</a> · <a href="#the-part-that-still-failed-for-me">What still failed</a> · <a href="#install">Install</a> · <a href="AGENTS.md">AI runbook</a> · <a href="docs/fix-runbook.zh-CN.md">中文手册</a></p>
 
 <p align="center"><a href="README.zh-CN.md">简体中文</a></p>
 
 <br>
 
-> This relay reduces interruptions; it cannot create server capacity or improve model quality. Read the [limitations](#limitations) before installing.
+> This is a stopgap, not a cure. It suppresses the interruption; it does not create server capacity,
+> raise quota, or make the model smarter. Read [what this does not fix](#what-this-does-not-fix)
+> before installing.
 
 <br>
 
-## Fix it in three steps
+## The short version
 
-1. **Prove the fix offline** (no account, no network): `python tools/verify_fix.py` → `VERIFY: PASS`.
-2. **Install** for your OS — `scripts/install.ps1`, `scripts/install-mac.sh`, or `scripts/install-linux.sh` — see [Quick start](#quick-start).
-3. **Fully restart Codex**, open a new conversation, and retry the `/compact` or long turn that failed.
+1. `Selected model is at capacity. Please try a different model.` is almost never about the model.
+   It arrives as an `error` event **inside an HTTP 200 SSE stream**, so nothing that retries on
+   status codes ever sees it.
+2. [NewBeeM4n's relay](https://github.com/NewBeeM4n/codex-overload-fix) already solves the common
+   case by retrying before output. I used it, and I am grateful for it. Start there if you have not.
+3. On my machine it still looped: the upstream sometimes answers **HTTP 200 with an empty
+   `Content-Type`**, sends a prelude of placeholder events, then either emits `server_is_overloaded`
+   or just closes — with a `Retry-After` of 319–369 seconds. The old relay forwarded that body
+   untouched and treated the placeholders as output. This build fixes exactly that, and adds an
+   offline proof so you do not have to take my word for it.
 
-**AI agents:** follow [AGENTS.md](AGENTS.md) step by step. It is deterministic and ends with explicit success criteria. 中文：[docs/fix-runbook.zh-CN.md](docs/fix-runbook.zh-CN.md).
-
-<br>
-
-## Does this match your problem?
-
-Apply this fix only when you see one or more of:
-
-- `Selected model is at capacity. Please try a different model.` on normal turns;
-- `Reconnecting… /5` loops in the middle of an answer;
-- `/compact` failing with the same capacity message.
-
-It does **not** apply to an expired login, exhausted quota, context-length errors, network failure,
-or model quality complaints. Those are different failures and pass through unchanged.
-
-Cause in one sentence: the capacity rejection arrives as an `error` event
-(`code: "server_is_overloaded"`) inside an HTTP **200** SSE stream, often after a placeholder-only
-prelude, so retry logic that only looks at HTTP status codes never fires.
+**Fix it now:** `python tools/verify_fix.py` → `VERIFY: PASS`; install with the script for your OS;
+fully restart Codex; open a new conversation and retry the `/compact` that failed.
 
 <br>
 
-## What this fixes
+## The debt: NewBeeM4n's relay
 
-`relay/relay.py` is a single-file, stdlib-only HTTP shim on `127.0.0.1`. It sits between Codex and
-the official endpoint and:
+I did not discover any of this from scratch. The foundation is
+[**NewBeeM4n/codex-overload-fix**](https://github.com/NewBeeM4n/codex-overload-fix), MIT-licensed,
+and it deserves to be said plainly: without that project I would still be closing and reopening
+Codex every two turns.
 
-1. **Recognises the overload** — `server_is_overloaded`, `server_overloaded`,
-   `service_unavailable_error`, `flex_unavailable`, `queue_full`, and HTTP 429/5xx.
-2. **Retries — but only before commit.** Once output has started, later events pass through without
-   a relay retry, so output is never duplicated.
-3. **Handles silent drops** — an HTTP 200 with an empty `Content-Type`, a placeholder-only prelude
-   (empty assistant message, reasoning item, content part), then an embedded overload event or a
-   silent close. These are retried; placeholders no longer count as committed output.
-4. **Caps embedded hints** — a 319–369 s `Retry-After` cannot consume the whole budget;
-   `--retry-after-cap` defaults to 30 s.
-5. **Stops when you stop** — if Codex cancels the turn or exits, retries are abandoned instead of
-   burning quota.
+What it gets right, and what I kept:
 
-Everything else is byte-transparent: request bodies (including zstd-compressed ones), auth headers,
-and SSE payloads are forwarded untouched. Background and measurements:
-[docs/silent-overload-streams.md](docs/silent-overload-streams.md),
-[docs/findings.md](docs/findings.md).
+- It recognises the overload **inside the stream**, not at the status line — `server_is_overloaded`,
+  `service_unavailable_error`, `flex_unavailable`, `queue_full`, HTTP 429/5xx.
+- It retries **only before the first output token**, so the same answer can never appear twice.
+- It installs as a hidden per-user service on all three platforms, and edits exactly two root
+  entries in `config.toml` — splicing text instead of re-serialising TOML, with a backup and a
+  byte-identical uninstall.
+- The Windows launcher deliberately avoids a console window, because a flashing window every few
+  seconds is its own bug. That work is not mine.
+
+If the upstream relay solves your case, use it. It is smaller, older, and has more eyes on it than
+this build. The link again: **https://github.com/NewBeeM4n/codex-overload-fix**. Thank you.
 
 <br>
 
-## Verify the fix
+## The part that still failed for me
+
+After installing the upstream relay, my normal turns improved — and then the same thread kept
+landing in `Reconnecting… /5`, followed by the capacity message, usually during `/compact`. What the
+relay log showed was not an overload response in the usual shape. It was this:
 
 ```
-python tools/verify_fix.py              # offline proof, no account or network
-python tools/verify_fix.py --installed  # also print your base URL and listener reachability
+HTTP/1.1 200 OK
+Content-Type:            ← empty
+
+data: {"type":"response.created","response":{"output":[]}}
+data: {"type":"response.output_item.added","item":{"type":"message","role":"assistant","content":[]}}
+data: {"type":"response.output_item.added","item":{"type":"reasoning"}}
+data: {"type":"response.content_part.added"}
+data: {"type":"response.reasoning_summary_part.added"}
+
+data: {"type":"error","error":{"code":"server_is_overloaded",
+       "headers":{"retry-after":"319"}}}
 ```
 
-The verifier starts the real relay against a local fake upstream that reproduces the failure: HTTP
-200, empty `Content-Type`, a placeholder-only prelude, an embedded overload event with a 319 s
-`Retry-After`, a silent EOF, and a post-output drop. It asserts that the relay retries the first
-three without duplicating output, never replays committed output, and leaves plain JSON alone. A
-final `VERIFY: PASS` with exit code 0 is the installation-independent proof; the live check is a
-normal turn after a full Codex restart. Details and a decision table: [AGENTS.md](AGENTS.md).
+Or the same prelude, and then the connection simply ends — no final event, no error, nothing.
+
+Two things went wrong in the old path, and both are invisible if you only look at HTTP status:
+
+1. **An empty `Content-Type` was not parsed as SSE.** The body was forwarded as an opaque stream, so
+   the embedded overload event was never recognised. Codex received a dead stream and reconnected.
+2. **Placeholder events counted as output.** `response.created` with an empty output array, an empty
+   assistant message, a reasoning item, a content part — none of these carry an answer, but they
+   committed the response. After commit, a relay is not allowed to retry. The error won.
+
+There was a third, quieter failure: the embedded hint said 319 seconds. One hint could consume the
+entire 300-second budget, so even a correct retry would have waited longer than the client was
+willing to stay.
+
+That is the gap this build fills.
 
 <br>
 
-## Quick start
+## What changed
+
+`relay/relay.py` is still a single file, still stdlib-only, still byte-transparent for everything it
+does not need to touch. The differences:
+
+- **Empty `Content-Type` is parsed as SSE**, so an embedded overload event is visible instead of
+  being forwarded blind.
+- **Placeholder events no longer commit.** An empty assistant message, a reasoning item, a content
+  part — none of them end the retry window.
+- **A pre-output early EOF is retryable** instead of being passed through as a finished stream.
+- **`--retry-after-cap`** (default 30 s) bounds embedded `Retry-After` hints, so one 319-second
+  suggestion cannot eat the retry budget.
+- Everything after the first real output token is still untouchable: the relay forwards it and does
+  not replay. That guarantee is the reason this approach is safe at all.
+
+Field notes from the fix, kept honest: a fresh session returned `PONG` after three overload
+retries; a 263 KB / 363-item thread answered after six connect errors plus one 319-second hint
+capped to 30 seconds. Those are two observations, not a promise about your account.
+
+<br>
+
+## Proof, not vibes
+
+I did not want this to be another "trust me, it feels better" README. So the repository carries an
+offline end-to-end verifier:
+
+```
+python tools/verify_fix.py
+```
+
+It starts the real relay against a local fake upstream that reproduces the exact failure above —
+HTTP 200, empty `Content-Type`, placeholder prelude, embedded overload with a 319 s hint, a silent
+EOF, and a drop after output has begun — and asserts:
+
+```
+VERIFY scenario=hidden-overload-and-silent-eof-retried result=PASS calls=3 elapsed=...
+VERIFY scenario=post-commit-drop-not-replayed result=PASS calls=1 elapsed=...
+VERIFY scenario=json-passthrough-untouched result=PASS calls=1 elapsed=...
+VERIFY: PASS
+```
+
+No account, no network, no Codex install. If it does not print `VERIFY: PASS` with exit code 0 on
+your checkout, do not install it. After installing, `python tools/verify_fix.py --installed` also
+reports the configured base URL and whether the listener is reachable.
+
+<br>
+
+## Why big threads make it worse — and the free half
+
+The upstream measurements are worth repeating because they explain the shape of the failure. Across
+71 `/responses` calls on one machine and one account, the attempts needed were not a gradient:
+
+| request body | n | attempts needed (mean) | worst |
+|---|---|---|---|
+| < 100 KB | 20 | 1.95 | 5 |
+| 100–200 KB | 24 | 1.96 | 9 |
+| 200–500 KB | 23 | 1.74 | 4 |
+| **> 500 KB** | **4** | **6.75** | **9** |
+
+A long thread resends its whole history every turn. One measured thread was ≈724 KB before
+compression, against ≈89 KB for a fresh conversation. So the second half of the fix is free and has
+nothing to do with this repository:
+
+**Start a new conversation.** Finish the task in the new thread, and keep the old one for reading.
+It is the largest single lever available to you, and it costs nothing.
+
+<br>
+
+## Install
+
+The installers are the upstream ones, with this build's relay. Python 3.9+, no dependencies, no
+admin rights.
 
 <details>
-<summary><strong>Windows installation</strong></summary>
+<summary><strong>Windows</strong></summary>
 
 ```powershell
 git clone https://github.com/ezydong924/codex-at-capacity-fix.git
@@ -96,26 +179,14 @@ cd codex-at-capacity-fix
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
-Options: `-Proxy http://127.0.0.1:7897` when the user has their own HTTP proxy, plus `-Port`,
-`-StateDir`, `-NoConfig`, `-NoAutostart`. Use `-ExecutionPolicy Bypass` as shown; no admin rights.
-
-The installer:
-
-1. Locates Python 3.9+ (stdlib only).
-2. Preflights `config.toml` before changing anything; if it cannot safely splice the file, it
-   installs nothing and says why.
-3. Registers a hidden launcher and watchdog in `HKCU\...\Run` — no console window. The launchers,
-   identity key, and log live in `%USERPROFILE%\.codex-overload-fix`.
-4. Waits for a signed readiness check from the intended relay (not just an open port), then points
-   Codex at it by editing only this project's two entries in `config.toml`. The pre-install file is
-   backed up and restored byte for byte on uninstall.
-
-To stop, run `scripts\uninstall.ps1`.
+`-Proxy http://127.0.0.1:7897` if you have your own HTTP proxy; `-Port`, `-StateDir`, `-NoConfig`,
+`-NoAutostart` behave as documented. Launchers, identity key and log live in
+`%USERPROFILE%\.codex-overload-fix`. Undo with `scripts\uninstall.ps1`.
 
 </details>
 
 <details>
-<summary><strong>macOS installation</strong></summary>
+<summary><strong>macOS</strong></summary>
 
 ```bash
 git clone https://github.com/ezydong924/codex-at-capacity-fix.git
@@ -123,20 +194,13 @@ cd codex-at-capacity-fix
 bash scripts/install-mac.sh
 ```
 
-Registers a per-user LaunchAgent (`~/Library/LaunchAgents/com.codex-overload-fix.relay.plist`), no
-admin rights, `KeepAlive` restarts it. Options: `--port`, `--proxy`, `--python-path`, `--state-dir`,
-`--no-autostart`, `--no-config`, `--dry-run`.
-
-```bash
-bash scripts/install-mac.sh --dry-run            # inspect first
-bash scripts/install-mac.sh --proxy http://127.0.0.1:7897
-bash scripts/uninstall-mac.sh                    # add --purge to delete the log
-```
+A per-user LaunchAgent, `KeepAlive` restarts it. `--dry-run` prints the plist without changing
+anything. Undo with `scripts/uninstall-mac.sh` (`--purge` also deletes the log).
 
 </details>
 
 <details>
-<summary><strong>Linux installation</strong></summary>
+<summary><strong>Linux</strong></summary>
 
 ```bash
 git clone https://github.com/ezydong924/codex-at-capacity-fix.git
@@ -144,136 +208,87 @@ cd codex-at-capacity-fix
 bash scripts/install-linux.sh
 ```
 
-Registers a systemd `--user` service (`~/.config/systemd/user/codex-overload-fix.service`), no root,
-`Restart=always`. Options: `--port`, `--proxy`, `--python-path`, `--state-dir`, `--no-autostart`,
-`--no-config`, `--dry-run`, `--linger` (or `loginctl enable-linger $USER` to survive logout over
-SSH). WSL2/containers without `logind` get the unit plus a manual start command.
-
-```bash
-bash scripts/uninstall-linux.sh
-```
+A systemd `--user` service, `Restart=always`. On a machine you reach over SSH, add `--linger` (or
+`loginctl enable-linger $USER`). Undo with `scripts/uninstall-linux.sh`.
 
 </details>
 
-**Expected success signals on all platforms:** a verified listening relay on `127.0.0.1:8787`; a
-pre-install backup `config.toml.overload-fix.<hex>.bak`; and root config entries
-`model_provider = "openai"` and `openai_base_url = "http://127.0.0.1:8787"`. Then fully restart
-Codex.
+**What a good install looks like:** a verified relay on `127.0.0.1:8787`; a backup
+`config.toml.overload-fix.<hex>.bak`; and these two root entries in your config:
 
-**Upgrading:** run the uninstaller first, then install again — an old relay cannot answer the
-identity challenge, so its port is not reused.
-
-<br>
-
-## Configuration and uninstall
-
-Each installer edits `~/.codex/config.toml` (Windows `%USERPROFILE%\.codex\config.toml`, or
-`$CODEX_HOME/config.toml` if set) and touches only the two root entries above. Comments, key order,
-CRLF and a BOM survive; it refuses rather than guesses, and install → uninstall is byte-identical.
-
-The uninstallers restore the backup **before** stopping the relay, and refuse to stop anything if
-the file no longer matches what was written. Do not purge logs or backups unless requested. Restart
-Codex afterwards.
-
-For `--no-config` / `-NoConfig`, the installer prints the snippet instead:
-`model_provider = "openai"` and `openai_base_url = "http://127.0.0.1:8787"`.
-
-<br>
-
-## Manual start
-
-Any OS with Python 3.9+ — no install script, no autostart:
-
-```bash
-python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-base 1 --backoff-max 8
+```toml
+model_provider = "openai"
+openai_base_url = "http://127.0.0.1:8787"
 ```
 
-Then set the same two config entries and restart Codex.
+Then **fully restart Codex**. The config is read at startup; nothing changes until you do.
+
+If the installer refuses to edit `config.toml`, it writes nothing and prints the snippet. That is
+deliberate. Do not hand-edit around it — report the message instead.
 
 <br>
 
-## Optional local dashboard
+## Verify, restore, and the rest
 
-```bash
-python dashboard/server.py            # http://127.0.0.1:8899/
-python dashboard/server.py --log "/path/to/relay.log" --minutes 120
-```
-
-It reads only the current log and shows request counts, retries, streams started, retry exhaustion,
-cancellations and HTTP errors. It does not capture answers or credentials, does not expose raw logs,
-and binds to loopback with Host/Origin checks. “Streams started” means forwarding began, not that the
-answer completed. Stop with Ctrl+C; it is not registered at login.
-
-<br>
-
-## Use through a Skill
-
-The Skill lives in `skills/codex-overload-fix/`. Keep the whole checkout intact: the Skill resolves
-the project two directories above itself.
-
-1. Install the folder with your agent's local Skill mechanism (for project skills in
-   `.agents/skills`, use `.agents/skills/codex-overload-fix/`).
-2. Ask: “Use the codex-overload-fix skill to diagnose my recurring Codex capacity error. Explain
-   the changes before installing the relay.”
-3. To install and verify: “Use the codex-overload-fix skill to install and verify the local relay.”
-4. Fully restart Codex. To undo: “Use the codex-overload-fix skill to remove the relay and restore
-   my configuration.”
-
-Installing the Skill alone starts no service and changes no configuration. See
-[SKILL.md](skills/codex-overload-fix/SKILL.md).
+- **Live check:** restart Codex, start a new conversation, send a trivial prompt, and retry the
+  `/compact` that failed. A single retry line in the log is normal; a loop is not.
+- **Uninstall:** run the matching uninstaller. Config is restored from the backup *before* the relay
+  is stopped. Do not purge logs or backups unless you mean it.
+- **Manual start** (any OS): `python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30
+  --backoff-base 1 --backoff-max 8`, then set the two config entries.
+- **Dashboard** (optional): `python dashboard/server.py`, open
+  `http://127.0.0.1:8899/`. Log-derived counts only; it never captures answers or credentials.
+- **Skill**: the deterministic procedure lives in [AGENTS.md](AGENTS.md); a Chinese mirror is in
+  [docs/fix-runbook.zh-CN.md](docs/fix-runbook.zh-CN.md); the installable Skill is in
+  `skills/codex-overload-fix/`. It starts no service by itself.
 
 <br>
 
-## Troubleshooting
+## If it still fails
 
-| Symptom | Meaning | Action |
+| What you see | What it means | What to do |
 | --- | --- | --- |
-| Installer: relay identity unverified / port busy | Port conflict or slow start | Stop; report that 8787 is occupied. Use `-Port`/`--port` instead of killing processes. |
-| Installer: config edit refused | TOML shape it cannot safely splice | Report the message; do not hand-edit. |
-| `--installed`: listener unreachable | Relay not running | Re-run installer; on Unix check `launchctl print gui/$UID/com.codex-overload-fix.relay` or `systemctl --user status codex-overload-fix`. |
-| Error persists after restart | Config not loaded or upstream still rejecting | Confirm the config Codex actually reads has `openai_base_url`; check the log for retry lines. |
-| Resume error: provider mismatch | Before-inference client error | More retries will not help; do not edit session files or databases. |
-| One error, then a normal answer | Normal retry | Expected; no action. |
+| Installer: identity unverified / port busy | Port conflict or slow start | Report that 8787 is occupied. Use `-Port`/`--port`; do not kill processes. |
+| Installer: config edit refused | A TOML shape it cannot splice safely | Report the message; do not hand-edit. |
+| `--installed`: listener unreachable | The relay is not running | Re-run the installer; on Unix check `launchctl print` / `systemctl --user status`. |
+| Same loop after a full restart | Config not loaded, or upstream still rejecting | Confirm the config Codex reads has `openai_base_url`; check the log for retry lines. |
+| Resume error: provider mismatch | A pre-inference client error | More retries will not help. Do not rename providers in session files or databases. |
+| One error, then a normal answer | The relay did its job | No action. |
 
 <br>
 
-## Limitations
+## What this does not fix
 
-- **Not a quota, login or network fix.** Those errors are different and pass through unchanged.
-- **Not a model-quality fix.** If the model answers worse than it used to, nothing here changes
-  that. The relay turns *unusable* into *usable*; it does not make the model smarter.
-- **Server-side capacity and account-level allocation are outside local software.** This project
-  only retries a request the server declined.
-- **Post-commit failures belong to the client.** After the first output token the relay does not
+- **Quota, login, and network failures.** Different errors; passed through unchanged.
+- **A degraded model.** If the model answers worse than it used to, nothing here changes that. The
+  relay turns *unusable* into *usable*; it cannot make the model smarter.
+- **Server-side capacity or account-level allocation.** This is local software retrying a request
+  the server already declined. It shares no credentials, bypasses no quota, and impersonates no one.
+- **Anything after output begins.** Post-commit failures belong to the client; the relay will not
   replay committed output.
-- **The client must honor `openai_base_url`** and be able to fall back from WebSocket to HTTP/SSE.
-  If it does not, the relay is not in the path.
-- **Small samples.** Request-size figures in the linked notes are historical observations, not a
-  universal account-routing rule.
-- **Account risk is not zero.** Any client that changes request timing is outside default behavior;
-  the relay shares no credentials, bypasses no quota, and re-sends only a request the server already
-  declined. To be conservative, lower `--max-attempts` to 10 and widen the backoff.
+- **A client that ignores `openai_base_url`** or cannot fall back from WebSocket to HTTP/SSE. Then
+  the relay is not in the path, and I will say so rather than claim a connection.
+- **Zero account risk.** Any client that changes request timing is outside default behaviour. If you
+  want to be conservative, lower `--max-attempts` to 10 and widen the backoff.
 
 <br>
 
-## Development
+## Credits
 
-```
-python -m unittest discover -s tests
-python tools/verify_fix.py
-```
+- **[NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)** — the relay,
+  installers, config splicer, no-console-window work, and the measurements quoted above. This build
+  would not exist without it, and its author has my thanks.
+- The people who filed reproductions and forks upstream — the Job Object watchdog bug, SSE framing
+  edge cases, and event coverage are in this code because of them.
+- OpenAI, for the official `openai_base_url` override that makes a local relay possible at all.
 
-Development conventions (TOML splicing, uninstall ordering, Windows launcher and watchdog rules,
-release packaging) are in [docs/contributing.md](docs/contributing.md). One Windows installer test
-fails on some machines with non-ASCII Python paths due to the PowerShell code page; it is unrelated
-to the relay and reproducible on the upstream baseline.
+Errors in this build are mine, not theirs.
 
 <br>
 
-## License and attribution
+## License
 
-MIT. This is a standalone build based on
-[NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix), including the
-December 9, 2026 silent-drop fix. Original copyright notices are retained in
-[LICENSE](LICENSE). Not affiliated with OpenAI. Historical upstream notes in `docs/` are reproduced
-for technical context; the installers, verifier, and runbooks are maintained in this repository.
+MIT. Original copyright notices are retained in [LICENSE](LICENSE). Not affiliated with OpenAI.
+Historical notes in `docs/` are upstream material reproduced for technical context; the verifier,
+the silent-drop fix, and the runbooks are maintained here. Changelog:
+[CHANGELOG.md](CHANGELOG.md).
