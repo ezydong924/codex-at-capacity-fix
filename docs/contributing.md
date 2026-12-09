@@ -83,9 +83,9 @@ touching the config. A config that looks installed but cannot answer is worse th
 ## If you are cutting a release
 
 **Build the zip with `python tools/make_release.py <tag>`, never by hand.** Both v1.0.0 and v1.1.0
-were assembled manually and v1.1.0 shipped broken: whichever tool built it rewrote `assets/*.png` as
-text, so CRLF became LF inside the PNG and both screenshots at the top of both READMEs are dead in
-that download. Nothing noticed, because nothing compared the archive with the tree it came from. The
+were assembled manually and v1.1.0 shipped broken: whichever tool built it rewrote binary image
+files as text, so CRLF became LF inside the PNG and both screenshots at the top of both READMEs were
+dead in that download. Nothing noticed, because nothing compared the archive with the tree it came from. The
 script now reads the file list from `git ls-tree`, the bytes from `git cat-file`, and reads the
 finished zip back to compare every entry against its blob before it reports success.
 

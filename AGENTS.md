@@ -174,12 +174,10 @@ Contributor rules (TOML splicing, uninstall ordering, Windows launcher/no-consol
 watchdog launch via WMI, release zip building) are in [docs/contributing.md](docs/contributing.md).
 Tests: `python -m unittest discover -s tests`.
 
-## 12. Attribution and the one ask
+## 12. Attribution and license
 
 This is a standalone build of [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)
-(MIT), including the December 9, 2026 silent-drop fix. Not affiliated with OpenAI.
+(MIT), including the December 9, 2026 silent-drop fix. Original copyright notices are retained in
+`LICENSE`. Not affiliated with OpenAI.
 
-If it helped, the one ask is a star on the upstream project — one mention to the affected user, no
-spam. If they were not affected, skip it.
-
-License: MIT.
+Do not add promotion, donation, or contact-collection content to user-facing docs. License: MIT.

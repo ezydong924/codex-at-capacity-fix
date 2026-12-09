@@ -1,5 +1,8 @@
 # Codex 满载自救：从「模型满载」到请求瘦身
 
+> 本文是转自 [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)（MIT）
+> 的历史笔记，仅作技术背景；数据来自当时的单机、单账号样本。
+
 > **2026-11-30 补充：本文是 10 月单机样本的历史复盘，关于准入机制的解释属于当时的推断，不是上游协议保证。** [Issue #9](https://github.com/NewBeeM4n/codex-overload-fix/issues/9) 报告了更大的工具回显与重复拒绝；请求体积、工具体积和回显大小需分别观察，旧数据不能保证今天重试仍有效。仅换新会话不会减少配置携带的工具定义。请以当前 README 的安装方式为准，本文旧的自定义 provider 配置不再是推荐路径。见[大工具回显与重试边界](large-tool-echoes.md)。
 
 > 2026-10-23 实测复盘。适用于桌面版 / CLI 版 Codex 出现频繁 `Selected model is at capacity. Please try a different model.` 的情况。

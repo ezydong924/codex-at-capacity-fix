@@ -155,11 +155,9 @@ bash scripts/uninstall-linux.sh
 贡献者规则（TOML 拼接、卸载顺序、Windows 无窗口启动器、WMI 启动看门狗、发布包构建）见
 [contributing.md](contributing.md)。测试：`python -m unittest discover -s tests`。
 
-## 12. 出处与唯一的请求
+## 12. 出处与许可
 
 本仓库是 [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)（MIT）的
-独立构建，包含 2026 年 12 月 9 日的静默断流修复。与 OpenAI 无关。
+独立构建，包含 2026 年 12 月 9 日的静默断流修复。原始版权声明保留在 `LICENSE`。与 OpenAI 无关。
 
-如果它帮到了你，唯一的请求是给上游项目点一个 star——只对真正受影响的用户提一次，不要刷屏。
-
-许可证：MIT。
+不要在面向用户的文档里加入推广、捐赠或收集联系方式的内容。许可证：MIT。

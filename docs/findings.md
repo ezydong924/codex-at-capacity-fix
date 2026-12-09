@@ -1,5 +1,8 @@
 # Findings: the Codex "at capacity" error
 
+> Historical notes reproduced from [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)
+> (MIT) for technical context. Figures describe one machine and one account at the time of writing.
+
 ### A likely contributing factor: request size
 
 Not a fix, but I've been instrumenting this for a few weeks and the data points somewhere specific.
