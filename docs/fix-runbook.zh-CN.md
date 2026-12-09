@@ -152,7 +152,7 @@ bash scripts/uninstall-linux.sh
 
 ## 11. 仓库开发
 
-贡献者规则（TOML 拼接、卸载顺序、Windows 无窗口启动器、WMI 启动看门狗、发布包构建）见
+开发约定（TOML 拼接、卸载顺序、Windows 无窗口启动器、WMI 启动看门狗、发布包构建）见
 [contributing.md](contributing.md)。测试：`python -m unittest discover -s tests`。
 
 ## 12. 出处与许可

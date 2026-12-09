@@ -263,7 +263,7 @@ python -m unittest discover -s tests
 python tools/verify_fix.py
 ```
 
-Contributor conventions (TOML splicing, uninstall ordering, Windows launcher and watchdog rules,
+Development conventions (TOML splicing, uninstall ordering, Windows launcher and watchdog rules,
 release packaging) are in [docs/contributing.md](docs/contributing.md). One Windows installer test
 fails on some machines with non-ASCII Python paths due to the PowerShell code page; it is unrelated
 to the relay and reproducible on the upstream baseline.

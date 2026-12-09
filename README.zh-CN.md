@@ -243,7 +243,7 @@ python -m unittest discover -s tests
 python tools/verify_fix.py
 ```
 
-贡献者规则（TOML 拼接、卸载顺序、Windows 启动器与看门狗、发布包构建）见
+开发约定（TOML 拼接、卸载顺序、Windows 启动器与看门狗、发布包构建）见
 [docs/contributing.md](docs/contributing.md)。部分机器上非 ASCII Python 路径会因 PowerShell 代码页
 导致一个 Windows 安装器测试失败；它与 relay 无关，上游基线同样可复现。
 
