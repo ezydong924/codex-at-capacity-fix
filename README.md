@@ -1,22 +1,32 @@
 <br>
 
-<h1 align="center">Codex Overload Fix</h1>
+<h1 align="center">Codex “Selected model is at capacity” Fix</h1>
 
-<p align="center"><strong>Fewer capacity interruptions. Keep your work moving.</strong></p>
+<p align="center"><strong>Stops the loop behind <code>Selected model is at capacity. Please try a different model.</code> and <code>Reconnecting… /5</code>.</strong></p>
 
-<p align="center">A lightweight local relay that recognises capacity errors in Codex response streams and retries before output begins.</p>
+<p align="center">A local relay that retries before output, including HTTP 200 silent drops, empty <code>Content-Type</code>, and 319 s <code>Retry-After</code> hints. Ships an offline end-to-end verifier and a deterministic AI runbook.</p>
 
 <p align="center"><sub>Local only &nbsp; / &nbsp; Python 3.9+ &nbsp; / &nbsp; Windows · macOS · Linux &nbsp; / &nbsp; MIT</sub></p>
 
 <p align="center"><sub>Standalone build of <a href="https://github.com/NewBeeM4n/codex-overload-fix">NewBeeM4n/codex-overload-fix</a> (MIT), including the December 9, 2026 silent-drop fix. Not affiliated with OpenAI. No prebuilt binaries are published here; run from this checkout.</sub></p>
 
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#use-through-a-skill">Install as a Skill</a> · <a href="#optional-local-dashboard">Dashboard</a> · <a href="#contributors">Contributors</a></p>
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="AGENTS.md">AI runbook</a> · <a href="docs/fix-runbook.zh-CN.md">中文手册</a> · <a href="#use-through-a-skill">Install as a Skill</a> · <a href="#optional-local-dashboard">Dashboard</a></p>
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
 <br>
 
 > This relay reduces capacity interruptions; it cannot create server capacity or improve model quality. Read the <a href="#limitations">limitations</a> before installing.
+
+<br>
+
+## Fix it in three steps
+
+1. **Prove the fix offline** (no account, no network): `python tools/verify_fix.py` → `VERIFY: PASS`.
+2. **Install** for your OS — `scripts/install.ps1`, `scripts/install-mac.sh`, or `scripts/install-linux.sh` — see [Quick start](#quick-start).
+3. **Fully restart Codex**, open a new conversation, and retry the `/compact` that failed.
+
+**AI agents:** follow [AGENTS.md](AGENTS.md) step by step; it is deterministic and ends with explicit success criteria. 中文手册：[docs/fix-runbook.zh-CN.md](docs/fix-runbook.zh-CN.md).
 
 <br>
 
@@ -98,8 +108,8 @@ Choose your operating system to expand the installation steps. Configuration, re
 ### Windows
 
 ```powershell
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/ezydong924/codex-at-capacity-fix.git
+cd codex-at-capacity-fix
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
@@ -124,8 +134,8 @@ The Windows launchers and logs now live in `%USERPROFILE%\.codex-overload-fix`, 
 ### macOS
 
 ```bash
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/ezydong924/codex-at-capacity-fix.git
+cd codex-at-capacity-fix
 bash scripts/install-mac.sh
 ```
 
@@ -152,8 +162,8 @@ bash scripts/uninstall-mac.sh                  # undo, add --purge to delete the
 ### Linux
 
 ```bash
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/ezydong924/codex-at-capacity-fix.git
+cd codex-at-capacity-fix
 bash scripts/install-linux.sh
 ```
 
@@ -185,7 +195,7 @@ Two Linux-specific notes:
 
 ### Upgrade to v1.5.1 — restore existing OpenAI chats
 
-Download and extract the **new release**, open a terminal in its project directory, then run the matching pair below. Skill users run these from the new bundle's `runtime/` directory. Run the uninstall step **before replacing or deleting the old installation directory**, since its service still depends on that path. Do not use `--purge` / `-Purge` when upgrading.
+Pull or re-clone the **latest repository commit**, open a terminal in the project root, then run the matching pair below. Run the uninstall step **before replacing or deleting the old installation directory**, since its service still depends on that path. Do not use `--purge` / `-Purge` when upgrading.
 
 ```powershell
 # Windows
@@ -507,6 +517,21 @@ Shedding load is the right mechanism — a server-side queue at this scale turns
 <br>
 
 ---
+
+## Verify the fix
+
+```
+python tools/verify_fix.py              # offline proof, no account or network
+python tools/verify_fix.py --installed  # also print your base URL and listener reachability
+```
+
+The verifier starts the real relay against a local fake upstream that reproduces the failure: HTTP
+200, empty `Content-Type`, a placeholder-only prelude, an embedded overload event with a 319 s
+`Retry-After`, a silent EOF, and a post-output drop. It asserts that the relay retries the first
+three without duplicating output, never replays committed output, and leaves plain JSON alone. A
+final `VERIFY: PASS` with exit code 0 is the installation-independent proof; the live check is a
+normal turn after a full Codex restart. Details and a decision table: [AGENTS.md](AGENTS.md),
+[docs/fix-runbook.zh-CN.md](docs/fix-runbook.zh-CN.md).
 
 ## Limitations
 

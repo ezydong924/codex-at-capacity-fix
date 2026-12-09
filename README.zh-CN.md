@@ -1,22 +1,32 @@
 <br>
 
-<h1 align="center">Codex 满载修复</h1>
+<h1 align="center">Codex「Selected model is at capacity」修复</h1>
 
-<p align="center"><strong>让容量报错少一点，让工作继续。</strong></p>
+<p align="center"><strong>终止 <code>Selected model is at capacity. Please try a different model.</code> 与 <code>Reconnecting… /5</code> 的循环。</strong></p>
 
-<p align="center">一个运行在本机的轻量重试中继，识别 Codex 流式响应中的容量错误，并在开始输出前自动重试。</p>
+<p align="center">本机重试中继：只在输出前重试，并处理 HTTP 200 静默断流、空 <code>Content-Type</code> 与 319 秒 <code>Retry-After</code> 提示。附带离线端到端验证器与确定性的 AI 修复手册。</p>
 
 <p align="center"><sub>本地运行 &nbsp; / &nbsp; Python 3.9+ &nbsp; / &nbsp; Windows · macOS · Linux &nbsp; / &nbsp; MIT</sub></p>
 
 <p align="center"><sub>基于 <a href="https://github.com/NewBeeM4n/codex-overload-fix">NewBeeM4n/codex-overload-fix</a>（MIT）的独立版本，包含 2026 年 12 月 9 日的静默断流修复。与 OpenAI 无关。这里不提供预编译包，请从本仓库源码运行。</sub></p>
 
-<p align="center"><a href="#快速开始">快速开始</a> · <a href="#通过-skill-调用">Skill 安装</a> · <a href="#可选的本地可视化面板">可视化面板</a> · <a href="#贡献者">贡献者</a></p>
+<p align="center"><a href="#快速开始">快速开始</a> · <a href="AGENTS.md">AI 修复手册</a> · <a href="docs/fix-runbook.zh-CN.md">中文手册</a> · <a href="#通过-skill-调用">Skill 安装</a> · <a href="#可选的本地可视化面板">可视化面板</a></p>
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
 <br>
 
 > 它缓解容量报错造成的中断，不增加服务端容量，也不能改善模型质量。使用前请阅读<a href="#局限">局限说明</a>。
+
+<br>
+
+## 三步修好
+
+1. **先离线证明修复有效**（无需账号、无需网络）：`python tools/verify_fix.py` → `VERIFY: PASS`。
+2. **安装**对应系统：`scripts/install.ps1`、`scripts/install-mac.sh` 或 `scripts/install-linux.sh`，见[快速开始](#快速开始)。
+3. **完全重启 Codex**，新建对话，再试之前失败的 `/compact`。
+
+**AI 代理**请按 [AGENTS.md](AGENTS.md) 或 [docs/fix-runbook.zh-CN.md](docs/fix-runbook.zh-CN.md) 逐步执行；手册是确定性的，并以明确的成功标准收尾。
 
 <br>
 
@@ -94,8 +104,8 @@ content part），随后要么发出 `server_is_overloaded` 事件，要么静�
 ### Windows
 
 ```powershell
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/ezydong924/codex-at-capacity-fix.git
+cd codex-at-capacity-fix
 powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ```
 
@@ -120,8 +130,8 @@ Windows 启动器和日志现在放在 `%USERPROFILE%\.codex-overload-fix`，避
 ### macOS
 
 ```bash
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/ezydong924/codex-at-capacity-fix.git
+cd codex-at-capacity-fix
 bash scripts/install-mac.sh
 ```
 
@@ -148,8 +158,8 @@ bash scripts/uninstall-mac.sh                  # 卸载，加 --purge 连日志�
 ### Linux
 
 ```bash
-git clone https://github.com/NewBeeM4n/codex-overload-fix.git
-cd codex-overload-fix
+git clone https://github.com/ezydong924/codex-at-capacity-fix.git
+cd codex-at-capacity-fix
 bash scripts/install-linux.sh
 ```
 
@@ -181,7 +191,7 @@ bash scripts/uninstall-linux.sh                # 卸载，加 --purge 连日志�
 
 ### 升级到 v1.5.1：恢复原有 OpenAI 聊天
 
-下载并解压**新版发布包**，在新版项目目录打开终端，执行对应平台的两条命令。Skill 用户从新版包的 `runtime/` 目录执行。**先卸载，再替换或删除旧安装目录**，因为旧服务仍依赖原路径。升级时不要使用 `--purge` / `-Purge`。
+拉取或重新克隆**本仓库最新代码**，在项目根目录打开终端，执行对应平台的两条命令。**先卸载，再替换或删除旧安装目录**，因为旧服务仍依赖原路径。升级时不要使用 `--purge` / `-Purge`。
 
 ```powershell
 # Windows
@@ -503,6 +513,19 @@ enabled = false
 <br>
 
 ---
+
+## 验证修复
+
+```
+python tools/verify_fix.py              # 离线证明，无需账号与网络
+python tools/verify_fix.py --installed  # 额外打印 base URL 与监听可达性
+```
+
+验证器会启动真实 relay，对接本地假上游，精确复现故障：HTTP 200、空 `Content-Type`、只有占位
+事件的开头、带 319 秒 `Retry-After` 的内嵌 overload 事件、静默 EOF，以及输出之后的断流。它断言
+前三种情况会重试且不重复输出、已提交输出绝不重放、普通 JSON 原样透传。最终出现 `VERIFY: PASS`
+且退出码为 0，才是与安装无关的修复证据；真实环境还要在完全重启 Codex 后跑一次普通对话。详细
+步骤与排障表见 [AGENTS.md](AGENTS.md)、[docs/fix-runbook.zh-CN.md](docs/fix-runbook.zh-CN.md)。
 
 ## 局限
 
