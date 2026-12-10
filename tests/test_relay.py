@@ -1,6 +1,8 @@
 """Isolated HTTP tests for retry, streaming, privacy and local identity."""
 import argparse
+import base64
 import contextlib
+import gzip
 import hashlib
 import http.client
 import importlib.util
@@ -33,13 +35,26 @@ spec.loader.exec_module(identity)
 class MockUpstream(BaseHTTPRequestHandler):
     queued = []
     calls = 0
+    bodies = []
+    paths = []
     retry_delay = '0'
 
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        type(self).paths.append(self.path)
+        type(self).calls += 1
+        payload = b'{"data":[]}'
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_POST(self):
-        self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        type(self).paths.append(self.path)
+        type(self).bodies.append(self.rfile.read(int(self.headers.get('Content-Length', 0))))
         type(self).calls += 1
         status, content_type, payload = type(self).queued.pop(0)
         if callable(payload):
@@ -73,6 +88,23 @@ class RelayStartupTests(unittest.TestCase):
             finally:
                 server.server_close()
 
+    def test_codex_path_normalization(self):
+        cases = {
+            '/responses': '/responses',
+            '/v1/responses': '/responses',
+            '/backend-api/codex/responses': '/responses',
+            '/backend-api/codex/v1/responses': '/responses',
+            '/v1/models?client_version=1': '/models?client_version=1',
+            '/backend-api/codex/models?client_version=1': '/models?client_version=1',
+            '/backend-api/codex/backend-api/codex/models': '/models',
+            '/v1beta/models': '/v1beta/models',
+            '/other/path': '/other/path',
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(relay.normalize_codex_path(raw), expected)
+        self.assertEqual(relay.normalize_codex_path('/v1/responses', False), '/v1/responses')
+
 
 class RelayTests(unittest.TestCase):
     @classmethod
@@ -90,17 +122,20 @@ class RelayTests(unittest.TestCase):
 
     def setUp(self):
         MockUpstream.calls = 0
+        MockUpstream.bodies = []
+        MockUpstream.paths = []
         MockUpstream.retry_delay = '0'
         MockUpstream.queued = []
         relay.ARGS = types.SimpleNamespace(
             upstream_host='127.0.0.1', upstream_port=self.upstream.server_port,
             upstream_scheme='http', upstream_prefix='', proxy=None, log='',
             total_budget=3, max_attempts=1, timeout=2, commit_deadline=2,
-            backoff_max=0, backoff_base=0, identity_key=b'', relay_digest='')
+            backoff_max=0, backoff_base=0, identity_key=b'', relay_digest='',
+            image_budget=0, image_max_edge=1280, image_quality=85, image_min_bytes=65536)
 
-    def request(self):
+    def request(self, body=b'{}', path='/responses'):
         conn = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
-        conn.request('POST', '/responses', b'{}')
+        conn.request('POST', path, body)
         resp = conn.getresponse()
         result = resp.status, dict(resp.getheaders()), resp.read()
         conn.close()
@@ -113,6 +148,25 @@ class RelayTests(unittest.TestCase):
         relay.ARGS.max_attempts = 2
         status, _, body = self.request()
         self.assertEqual((status, body, MockUpstream.calls), (200, ok, 2))
+
+    def test_v1_models_path_is_normalized(self):
+        relay.ARGS.upstream_prefix = '/backend-api/codex'
+        conn = http.client.HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
+        conn.request('GET', '/v1/models?client_version=1')
+        resp = conn.getresponse()
+        status, data = resp.status, resp.read()
+        conn.close()
+        self.assertEqual(status, 200)
+        self.assertEqual(data, b'{"data":[]}')
+        self.assertEqual(MockUpstream.paths, ['/backend-api/codex/models?client_version=1'])
+
+    def test_v1_responses_path_is_normalized(self):
+        relay.ARGS.upstream_prefix = '/backend-api/codex'
+        ok = event({'type': 'response.output_text.delta', 'delta': 'test'})
+        MockUpstream.queued = [(200, 'text/event-stream', ok)]
+        status, _, body = self.request(path='/v1/responses')
+        self.assertEqual((status, body), (200, ok))
+        self.assertEqual(MockUpstream.paths, ['/backend-api/codex/responses'])
 
     def test_empty_content_type_hidden_failure_is_retried(self):
         # Observed upstream behaviour: HTTP 200, no Content-Type, a prelude of
@@ -380,6 +434,35 @@ class RelayTests(unittest.TestCase):
         self.assertEqual((status, body, MockUpstream.calls), (200, payload, 1))
         self.assertEqual(headers['Content-Type'], 'application/json')
 
+    def test_non_object_json_does_not_crash_the_relay(self):
+        relay.ARGS.image_budget = 1 << 20
+        ok = event({'type': 'response.output_text.delta', 'delta': 'test'})
+        MockUpstream.queued = [(200, 'text/event-stream', ok)]
+        status, _, body = self.request(b'[]')
+        self.assertEqual((status, body), (200, ok))
+        self.assertEqual(MockUpstream.bodies, [b'[]'])
+
+    def test_image_budget_rewrites_upstream_request(self):
+        old = 'data:image/png;base64,' + base64.b64encode(b'x' * 300000).decode()
+        doc = {'input': [
+            {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': 'old'},
+                {'type': 'input_image', 'image_url': old}]},
+            {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': 'new'}]},
+        ]}
+        original = json.dumps(doc).encode()
+        relay.ARGS.image_budget = 1 << 20
+        relay.ARGS.image_min_bytes = 0
+        ok = event({'type': 'response.output_text.delta', 'delta': 'test'})
+        MockUpstream.queued = [(200, 'text/event-stream', ok)]
+        status, _, _ = self.request(original)
+        self.assertEqual((status, MockUpstream.calls), (200, 1))
+        sent = MockUpstream.bodies[0]
+        self.assertLess(len(sent), len(original))
+        self.assertNotIn(b'data:image/', sent)
+        self.assertIn(relay.IMAGE_OMITTED.encode(), sent)
+
     def test_tool_image_and_unknown_output_never_replayed(self):
         for kind in ('response.function_call_arguments.delta',
                      'response.image_generation_call.partial_image',
@@ -431,6 +514,114 @@ class RelayTests(unittest.TestCase):
             different = Path(tmp) / 'changed.py'
             different.write_text('changed')
             self.assertFalse(identity.check(path, self.server.server_port, different))
+
+
+class ImageBudgetTests(unittest.TestCase):
+    def tearDown(self):
+        relay.IMAGE_CACHE.clear()
+        relay.IMAGE_CACHE_BYTES = 0
+
+    @staticmethod
+    def image_url(raw):
+        return 'data:image/png;base64,' + base64.b64encode(raw).decode()
+
+    def rewrite_without_pillow(self, raw, budget, encoding=''):
+        saved = relay.Image
+        relay.Image = None
+        try:
+            return relay.rewrite_request_body(raw, encoding, budget)
+        finally:
+            relay.Image = saved
+
+    def test_budget_zero_is_noop(self):
+        raw = json.dumps({'input': []}).encode()
+        self.assertEqual(relay.rewrite_request_body(raw, '', 0), (raw, None))
+
+    def test_non_object_json_is_left_untouched(self):
+        for body in (b'[]', b'"x"', b'123'):
+            with self.subTest(body=body):
+                self.assertEqual(relay.rewrite_request_body(body, '', 1 << 20), (body, None))
+
+    def test_image_free_body_is_left_untouched(self):
+        raw = json.dumps({'input': [{'type': 'message', 'role': 'user', 'content': [
+            {'type': 'input_text', 'text': 'no images here'}]}]}).encode()
+        self.assertEqual(relay.rewrite_request_body(raw, '', 1 << 20), (raw, None))
+
+    def test_historical_images_become_text_markers_without_pillow(self):
+        old = self.image_url(b'x' * 200000)
+        doc = {'input': [
+            {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': 'old'},
+                {'type': 'input_image', 'image_url': old}]},
+            {'type': 'message', 'role': 'assistant', 'content': [
+                {'type': 'output_text', 'text': 'ok'}]},
+            {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': 'look'}]},
+        ]}
+        body, stats = self.rewrite_without_pillow(json.dumps(doc).encode(), 1 << 20)
+        self.assertEqual((stats['dropped'], stats['compressed']), (1, 0))
+        self.assertTrue(stats['active'])
+        self.assertLess(len(body), len(json.dumps(doc).encode()))
+        parsed = json.loads(body)
+        self.assertEqual(parsed['input'][0]['content'][1],
+                         {'type': 'input_text', 'text': relay.IMAGE_OMITTED})
+        self.assertNotIn('data:image/', body.decode())
+
+    def test_nested_json_string_is_rewritten(self):
+        old = self.image_url(os.urandom(200000))
+        nested = json.dumps([{'type': 'input_text', 'text': 'see'},
+                             {'type': 'input_image', 'image_url': old}])
+        doc = {'input': [
+            {'type': 'message', 'role': 'user', 'content': nested},
+            {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': 'new'}]},
+        ]}
+        body, stats = self.rewrite_without_pillow(json.dumps(doc).encode(), 1 << 20)
+        self.assertEqual((stats['dropped'], stats['compressed']), (1, 0))
+        content = json.loads(body)['input'][0]['content']
+        self.assertIsInstance(content, str)
+        self.assertNotIn('data:image/', content)
+        self.assertEqual(json.loads(content)[1],
+                         {'type': 'input_text', 'text': relay.IMAGE_OMITTED})
+
+    def test_gzip_body_is_round_tripped(self):
+        old = self.image_url(b'x' * 200000)
+        doc = {'input': [
+            {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_image', 'image_url': old}]},
+            {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': 'new'}]},
+        ]}
+        body, stats = self.rewrite_without_pillow(
+            gzip.compress(json.dumps(doc).encode()), 1 << 20, 'gzip')
+        self.assertTrue(stats['active'])
+        parsed = json.loads(gzip.decompress(body))
+        self.assertNotIn('data:image/', json.dumps(parsed))
+        self.assertEqual(stats['after'], len(body))
+
+    @unittest.skipIf(relay.Image is None, 'Pillow is not installed')
+    def test_current_turn_image_is_recompressed_to_jpeg(self):
+        raw = os.urandom(960 * 540 * 3)
+        image = relay.Image.frombytes('RGB', (960, 540), raw)
+        png = io.BytesIO()
+        image.save(png, 'PNG')
+        url = self.image_url(png.getvalue())
+        doc = {'input': [
+            {'type': 'message', 'role': 'user', 'content': [
+                {'type': 'input_text', 'text': 'look'}]},
+            {'type': 'custom_tool_call_output', 'call_id': 'c1', 'output': [
+                {'type': 'input_text', 'text': 'viewed'},
+                {'type': 'input_image', 'image_url': url}]},
+        ]}
+        body, stats = relay.rewrite_request_body(
+            json.dumps(doc).encode(), '', 128 << 10, 1280, 85, 0)
+        self.assertEqual((stats['dropped'], stats['compressed']), (0, 1))
+        self.assertLess(len(body), len(json.dumps(doc).encode()))
+        out_url = json.loads(body)['input'][1]['output'][1]['image_url']
+        self.assertTrue(out_url.startswith('data:image/jpeg;base64,'))
+        jpeg = base64.b64decode(out_url.split(',', 1)[1])
+        self.assertTrue(jpeg.startswith(b'\xff\xd8\xff'))
+        self.assertLess(len(jpeg), len(png.getvalue()))
 
 
 class FramingAndCancellationTests(unittest.TestCase):

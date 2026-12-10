@@ -18,6 +18,10 @@ STATE_DIR="$HOME/Library/Application Support/codex-overload-fix"
 NO_AUTOSTART=0
 NO_CONFIG=0
 DRY_RUN=0
+MAX_ATTEMPTS=30
+TOTAL_BUDGET=300
+RETRY_AFTER_CAP=30
+IMAGE_BUDGET=0
 LABEL="com.codex-overload-fix.relay"
 PLIST_PATH="$HOME/Library/LaunchAgents/$LABEL.plist"
 
@@ -34,6 +38,11 @@ usage: install-mac.sh [options]
   --proxy URL         Upstream proxy, e.g. http://127.0.0.1:7890
   --python-path PATH  Use this interpreter instead of the first python3 on PATH
   --state-dir DIR     Where the log lives
+  --max-attempts N    Retry attempts per request (default 30)
+  --total-budget SEC  Total retry time budget per request (default 300)
+  --retry-after-cap S Maximum upstream Retry-After wait (default 30)
+  --image-budget BYTES
+                      Shrink large image inputs to this byte budget (0 = off)
   --no-autostart      Write the plist but do not load it now
   --no-config         Do not edit config.toml; print the snippet to paste instead
   --dry-run           Print the plist and the commands; change nothing
@@ -50,6 +59,10 @@ while [ $# -gt 0 ]; do
         --no-autostart) NO_AUTOSTART=1; shift ;;
         --no-config)    NO_CONFIG=1; shift ;;
         --dry-run)      DRY_RUN=1; shift ;;
+        --max-attempts) [ $# -ge 2 ] || die "--max-attempts needs a value"; MAX_ATTEMPTS="$2"; shift 2 ;;
+        --total-budget) [ $# -ge 2 ] || die "--total-budget needs a value"; TOTAL_BUDGET="$2"; shift 2 ;;
+        --retry-after-cap) [ $# -ge 2 ] || die "--retry-after-cap needs a value"; RETRY_AFTER_CAP="$2"; shift 2 ;;
+        --image-budget) [ $# -ge 2 ] || die "--image-budget needs a value"; IMAGE_BUDGET="$2"; shift 2 ;;
         -h|--help)      usage; exit 0 ;;
         *)              die "unknown option: $1 (try --help)" ;;
     esac
@@ -80,6 +93,32 @@ fi
 "$PYTHON_PATH" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' \
     || die "Python 3.9+ required; $PYTHON_PATH is $("$PYTHON_PATH" --version 2>&1)"
 ok "Python $("$PYTHON_PATH" -c 'import sys; print("%d.%d" % sys.version_info[:2])') at $PYTHON_PATH"
+
+"$PYTHON_PATH" - "$MAX_ATTEMPTS" "$TOTAL_BUDGET" "$RETRY_AFTER_CAP" "$IMAGE_BUDGET" <<'PY' \
+    || die "invalid retry/image option (see above)"
+import math, sys
+max_attempts, total_budget, retry_cap, image_budget = sys.argv[1:]
+try:
+    attempts = int(max_attempts)
+    image_bytes = int(image_budget)
+    budget = float(total_budget)
+    cap = float(retry_cap)
+except ValueError:
+    print("error: retry/image options must be numbers", file=sys.stderr)
+    raise SystemExit(1)
+if attempts < 1:
+    print("error: --max-attempts must be at least 1", file=sys.stderr)
+    raise SystemExit(1)
+if not math.isfinite(budget) or budget <= 0:
+    print("error: --total-budget must be a finite number greater than 0", file=sys.stderr)
+    raise SystemExit(1)
+if not math.isfinite(cap) or cap <= 0:
+    print("error: --retry-after-cap must be a finite number greater than 0", file=sys.stderr)
+    raise SystemExit(1)
+if image_bytes < 0:
+    print("error: --image-budget cannot be negative", file=sys.stderr)
+    raise SystemExit(1)
+PY
 
 LOG_PATH="$STATE_DIR/relay.log"
 OUT_PATH="$STATE_DIR/relay.out"   # launchd's stdout/stderr, kept apart from the relay's own log
@@ -120,12 +159,18 @@ if [ "$DRY_RUN" -eq 1 ]; then
     say "----------------------------------------"
     DRY=1 LABEL="$LABEL" PLIST_PATH="$PLIST_PATH" PY_PATH="$PYTHON_PATH" RELAY="$RELAY" \
         PORT="$PORT" LOG_PATH="$LOG_PATH" OUT_PATH="$OUT_PATH" STATE_DIR="$STATE_DIR" PROXY="$PROXY" \
+        MAX_ATTEMPTS="$MAX_ATTEMPTS" TOTAL_BUDGET="$TOTAL_BUDGET" \
+        RETRY_AFTER_CAP="$RETRY_AFTER_CAP" IMAGE_BUDGET="$IMAGE_BUDGET" \
         "$PYTHON_PATH" - <<'PY'
 import os, plistlib
 e = os.environ
 args = [e["PY_PATH"], e["RELAY"], "--port", e["PORT"], "--log", e["LOG_PATH"],
-        "--max-attempts", "30", "--backoff-base", "1", "--backoff-max", "8",
-        "--total-budget", "300", "--commit-deadline", "120", "--identity-file", os.path.join(e["STATE_DIR"], "identity.key")]
+        "--max-attempts", e["MAX_ATTEMPTS"], "--backoff-base", "1", "--backoff-max", "8",
+        "--total-budget", e["TOTAL_BUDGET"], "--commit-deadline", "120",
+        "--retry-after-cap", e["RETRY_AFTER_CAP"],
+        "--identity-file", os.path.join(e["STATE_DIR"], "identity.key")]
+if int(e["IMAGE_BUDGET"]) > 0:
+    args += ["--image-budget", e["IMAGE_BUDGET"]]
 if e.get("PROXY"):
     args += ["--proxy", e["PROXY"]]
 plist = {
@@ -168,12 +213,18 @@ fi
 # ---------------------------------------------------------------- write plist
 LABEL="$LABEL" PLIST_PATH="$PLIST_PATH" PY_PATH="$PYTHON_PATH" RELAY="$RELAY" \
     PORT="$PORT" LOG_PATH="$LOG_PATH" OUT_PATH="$OUT_PATH" STATE_DIR="$STATE_DIR" PROXY="$PROXY" \
+    MAX_ATTEMPTS="$MAX_ATTEMPTS" TOTAL_BUDGET="$TOTAL_BUDGET" \
+    RETRY_AFTER_CAP="$RETRY_AFTER_CAP" IMAGE_BUDGET="$IMAGE_BUDGET" \
     "$PYTHON_PATH" - <<'PY'
 import os, plistlib
 e = os.environ
 args = [e["PY_PATH"], e["RELAY"], "--port", e["PORT"], "--log", e["LOG_PATH"],
-        "--max-attempts", "30", "--backoff-base", "1", "--backoff-max", "8",
-        "--total-budget", "300", "--commit-deadline", "120", "--identity-file", os.path.join(e["STATE_DIR"], "identity.key")]
+        "--max-attempts", e["MAX_ATTEMPTS"], "--backoff-base", "1", "--backoff-max", "8",
+        "--total-budget", e["TOTAL_BUDGET"], "--commit-deadline", "120",
+        "--retry-after-cap", e["RETRY_AFTER_CAP"],
+        "--identity-file", os.path.join(e["STATE_DIR"], "identity.key")]
+if int(e["IMAGE_BUDGET"]) > 0:
+    args += ["--image-budget", e["IMAGE_BUDGET"]]
 if e.get("PROXY"):
     args += ["--proxy", e["PROXY"]]
 plist = {

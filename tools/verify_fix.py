@@ -3,8 +3,10 @@
 Runs the real relay against a local fake upstream that reproduces the observed
 upstream behaviour (HTTP 200, empty Content-Type, placeholder-only prelude, then
 an embedded overload event or a silent close, with a 319s Retry-After hint) and
-asserts the relay retries before output and delivers the good stream. No account,
-network, or Codex install is required.
+asserts the relay retries before output and delivers the good stream. Also checks
+that /v1 paths are normalized for a Codex upstream and that --image-budget
+replaces historical images with text markers. No account, network, or Codex
+install is required.
 
 Usage:
     python tools/verify_fix.py            # offline end-to-end proof
@@ -50,12 +52,21 @@ GOOD = (event({"type": "response.output_text.delta", "delta": "PONG"})
 class FakeUpstream(BaseHTTPRequestHandler):
     queued = []
     calls = 0
+    paths = []
+    bodies = []
 
     def log_message(self, *args):
         pass
 
+    def _record(self):
+        type(self).paths.append(self.path)
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length) if length else b""
+        type(self).bodies.append(body)
+        return body
+
     def do_POST(self):
-        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self._record()
         type(self).calls += 1
         mode, ctype, payload = type(self).queued.pop(0)
         self.send_response(200)
@@ -67,6 +78,16 @@ class FakeUpstream(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             self.close_connection = True
             return
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        self._record()
+        type(self).calls += 1
+        payload = b'{"data":[]}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
         self.end_headers()
         self.wfile.write(payload)
@@ -89,38 +110,47 @@ def wait_listening(port, timeout=10):
     return False
 
 
-def post(port, path="/responses"):
+def send_request(port, method, path, payload=None):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     try:
-        conn.request("POST", path, body=json.dumps({"input": []}),
-                     headers={"Content-Type": "application/json"})
+        body = None
+        headers = {}
+        if payload is not None:
+            body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         return resp.status, resp.read()
     finally:
         conn.close()
 
 
-def run_scenario(name, queued, expect_calls, expect_body, max_elapsed=None):
+def run_scenario(name, queued, expect_calls, expect_body, max_elapsed=None,
+                 method="POST", request_path="/responses", request_body=None,
+                 upstream_suffix="", relay_args=(), inspect=None):
     FakeUpstream.queued = list(queued)
     FakeUpstream.calls = 0
+    FakeUpstream.paths = []
+    FakeUpstream.bodies = []
     up_port, relay_port = free_port(), free_port()
     upstream = ThreadingHTTPServer(("127.0.0.1", up_port), FakeUpstream)
     thread = threading.Thread(target=upstream.serve_forever, daemon=True)
     thread.start()
     log = tempfile.NamedTemporaryFile(prefix="verify-relay-", suffix=".log", delete=False)
     log.close()
-    proc = subprocess.Popen(
-        [sys.executable, str(ROOT / "relay" / "relay.py"),
-         "--port", str(relay_port), "--upstream", "http://127.0.0.1:%d" % up_port,
-         "--max-attempts", "5", "--backoff-base", "0.05", "--backoff-max", "0.2",
-         "--retry-after-cap", "0.2", "--total-budget", "30", "--commit-deadline", "10",
-         "--log", log.name],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    cmd = [sys.executable, str(ROOT / "relay" / "relay.py"),
+           "--port", str(relay_port),
+           "--upstream", "http://127.0.0.1:%d%s" % (up_port, upstream_suffix),
+           "--max-attempts", "5", "--backoff-base", "0.05", "--backoff-max", "0.2",
+           "--retry-after-cap", "0.2", "--total-budget", "30", "--commit-deadline", "10",
+           "--log", log.name] + list(relay_args)
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     started = time.monotonic()
     try:
         if not wait_listening(relay_port):
             return False, "relay did not start"
-        status, body = post(relay_port)
+        payload = {"input": []} if request_body is None else request_body
+        status, body = send_request(relay_port, method, request_path, payload)
         elapsed = time.monotonic() - started
         problems = []
         if status != 200:
@@ -131,6 +161,8 @@ def run_scenario(name, queued, expect_calls, expect_body, max_elapsed=None):
             problems.append("upstream calls=%d expected=%d" % (FakeUpstream.calls, expect_calls))
         if max_elapsed is not None and elapsed > max_elapsed:
             problems.append("elapsed=%.1fs exceeds %.1fs (Retry-After not capped?)" % (elapsed, max_elapsed))
+        if inspect is not None:
+            problems.extend(inspect(FakeUpstream.paths, FakeUpstream.bodies))
         ok = not problems
         print("VERIFY scenario=%s result=%s calls=%d elapsed=%.2fs%s"
               % (name, "PASS" if ok else "FAIL", FakeUpstream.calls, elapsed,
@@ -173,6 +205,36 @@ def report_installed():
             print("VERIFY installed=listener unreachable %s (%s)" % (hostport, exc))
 
 
+def historical_image_body():
+    image = "data:image/png;base64," + "A" * 80000
+    return {"input": [
+        {"type": "message", "role": "user", "content": [
+            {"type": "input_image", "image_url": image}]},
+        {"type": "message", "role": "user", "content": [
+            {"type": "input_text", "text": "now"}]},
+    ]}
+
+
+def check_models_path(paths, bodies):
+    expected = "/backend-api/codex/models"
+    if paths != [expected]:
+        return ["upstream path=%r expected=%r" % (paths, expected)]
+    return []
+
+
+def check_image_rewrite(paths, bodies):
+    problems = []
+    if len(bodies) != 1:
+        return ["upstream bodies=%d expected=1" % len(bodies)]
+    if b"older image omitted" not in bodies[0]:
+        problems.append("historical image was not replaced")
+    if b'"now"' not in bodies[0]:
+        problems.append("current text was lost")
+    if b"A" * 1000 in bodies[0]:
+        problems.append("historical image bytes still present")
+    return problems
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--installed", action="store_true",
@@ -195,6 +257,20 @@ def main():
         "json-passthrough-untouched",
         [("full", "application/json", b'{"ok":true}')],
         expect_calls=1, expect_body=b'{"ok":true}'))
+    results.append(run_scenario(
+        "codex-v1-path-normalized",
+        [],
+        expect_calls=1, expect_body=b'{"data":[]}',
+        method="GET", request_path="/v1/models",
+        upstream_suffix="/backend-api/codex",
+        inspect=check_models_path))
+    results.append(run_scenario(
+        "historical-image-replaced",
+        [("full", "application/json", b'{"ok":true}')],
+        expect_calls=1, expect_body=b'{"ok":true}',
+        request_body=historical_image_body(),
+        relay_args=("--image-budget", "1048576"),
+        inspect=check_image_rewrite))
 
     if args.installed:
         report_installed()

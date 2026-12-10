@@ -177,7 +177,7 @@ data: {"type":"error","error":{"code":"server_is_overloaded",
 | WebSocket 升级 | 本地 426，客户端回落 HTTP/SSE | 相同 | 避免把长连接升级塞进错误的读取器。 |
 | Provider 身份 | 内置 `openai` + 根部 `openai_base_url` | 相同 | 保留已有聊天，不新建 `openai-retry`。 |
 | 配置编辑 | 区间拼接、备份、逐字节卸载 | 相同 | 安装器来自上游。 |
-| 离线端到端证明 | 无 | `tools/verify_fix.py`，三个场景 | 不需要账号和网络就能验证修复。 |
+| 离线端到端证明 | 无 | `tools/verify_fix.py`，五个场景 | 不需要账号和网络就能验证修复。 |
 | 确定性的 AI 手册 | 无 | `AGENTS.md` + 中文镜像 | 代理可以按精确步骤执行并核对成功标准。 |
 
 <br>
@@ -185,8 +185,8 @@ data: {"type":"error","error":{"code":"server_is_overloaded",
 ## 2026 年 12 月 9 日更新：改了什么
 
 `relay/relay.py` 仍然是一个文件（用上游的话说，一个 shim）、只用标准库、不需要碰的内容逐字节
-透传。请求体（含 zstd 压缩）、
-认证头、SSE 负载都不改动。区别在这几处：
+透传。`--image-budget 0`（默认）时，请求体（含 zstd 压缩）、认证头、SSE 负载都不改动。区别在
+这几处：
 
 - **空 `Content-Type` 按 SSE 解析**，内嵌的 overload 事件不再被盲目转发。
 - **占位事件不再提交。** 空 assistant 消息、reasoning item、content part，都不再结束重试窗口。
@@ -205,6 +205,32 @@ data: {"type":"error","error":{"code":"server_is_overloaded",
 263 KB / 363 项的长线程在六次连接错误加一次 319 秒（被截到 30 秒）的提示之后正常回答。两组观察，
 不是对你账号的承诺。
 
+## 2026 年 12 月 10 日更新：更小的请求，更少的 404
+
+重试修复不是终点。两天的中继日志显示：最容易撞上 `server_is_overloaded` 或静默 EOF 的请求，
+往往也是最大的——27–55 MB 的请求体，主要是工具回显的图片和很长的工具输出。重试循环很有耐心，
+但每次重试都把同一个巨型请求体重发一遍，恰好在上游最吃力的时候放大负载。
+
+这个构建加了三个可选项：
+
+- **`--image-budget BYTES`** 在请求离开本机前改写 `/responses` 请求体。早于当前用户回合的图片
+  变成一段短文本标记；当前回合的图片重压成 JPEG，最长边 1280 px、质量 85。只处理简单的
+  `data:image/png|jpeg|webp` URL。默认关闭（`0`）；实测配置用 `1048576`（1 MiB 图片字节）。
+  没有图片的请求不做 JSON 往返，原样返回。
+- **`/v1` 路径归一化**（仅 Codex 上游）。客户端在 `openai_base_url` 后追加 `/v1` 时，以前会拼出
+  `/backend-api/codex/v1/responses` 并得到 404。现在只在上游以 `/backend-api/codex` 结尾时，
+  剥掉开头的 `/v1` 和重复的 `/backend-api/codex`。
+- **非对象 JSON 不再让分析器崩溃。** `[]`、`"x"`、`123` 是合法 JSON，但不是合法请求文档；现在
+  原样透传，日志记为 `analyze-skipped(non-object-json)`，而不是直接断开连接。
+
+实测（2026-12-10）：6 次 image-budget 事件，丢弃 186 张历史图片、压缩 8 张当前图片，图片字节
+12,653,322 → 1,295,932；一次请求体 21,988,263 → 6,839,205 字节，第一次尝试就成功。
+`/v1/models` 探针从 404 变成 401（路径已归一化，未带凭据），`[]` 发到 `/v1/responses` 从空连接
+断开变成 401。
+
+这些是体积与路由修复，不是容量。27 MB 的文本/工具输出仍然是 27 MB；中继不改写文本。丢弃历史
+图片则是用上下文换传输：除非 Codex 重新附上，模型不会再看那些图片。
+
 <br>
 
 ## 证据，不是感觉
@@ -222,18 +248,24 @@ python tools/verify_fix.py
 VERIFY scenario=hidden-overload-and-silent-eof-retried result=PASS calls=3 elapsed=...
 VERIFY scenario=post-commit-drop-not-replayed result=PASS calls=1 elapsed=...
 VERIFY scenario=json-passthrough-untouched result=PASS calls=1 elapsed=...
+VERIFY scenario=codex-v1-path-normalized result=PASS calls=1 elapsed=...
+VERIFY scenario=historical-image-replaced result=PASS calls=1 elapsed=...
 VERIFY: PASS
 ```
 
-三个场景各自证明了什么：
+五个场景各自证明了什么：
 
 1. **隐藏的 overload 与静默 EOF 会被重试。** 上游被调用三次：一次带 319 秒提示的内嵌 overload
    （被截断），一次占位开头后静默关闭，一次正常流。客户端拿到正常流，耗时证明提示被截断，而不是
    真的睡过去。
 2. **提交后的断流不会被重放。** 只调用一次；已产生的部分输出原样转发。中继不会背着客户端重连。
 3. **普通 JSON 不被碰。** 一次调用，字节原样返回。
+4. **`/v1` 客户端路径会被归一化。** `GET /v1/models` 到达 Codex 上游时是
+   `/backend-api/codex/models`，不是 `/backend-api/codex/v1/models`。
+5. **历史图片被替换，当前文本保留。** 旧用户消息里的大 data-URL 图片换成文本标记，本次请求文本
+   仍在。
 
-验证器把上限设成 0.2 秒，好让整轮跑完只要一秒左右；被测的机制和正常使用时把 319 秒截到 30 秒
+验证器把上限设成 0.2 秒，避免任何场景真的睡过提示；被测的机制和正常使用时把 319 秒截到 30 秒
 是同一个。
 
 不需要账号、不需要网络、不需要装 Codex。如果你的 checkout 没有打印 `VERIFY: PASS`（退出码 0），
@@ -267,7 +299,7 @@ VERIFY: PASS
   花钱。
 - **去掉不用的 skills、plugins 和 memory。** 它们每一轮都在负载里，即使你这次对话根本不用。
 - **留意大的工具回显。** 带参考图或粘贴大文件的回合一开始就很大；工具定义和回显还会继续加。
-  中继能重试大请求，但不能把请求变小。
+  中继能重试大请求，`--image-budget` 也能缩小图片部分，但改不了文本和工具输出。
 
 如果上游确实在拒绝你这个账号的请求，这些做法都不会把概率降到零，只改变你撞上悬崖的频率。
 
@@ -275,8 +307,8 @@ VERIFY: PASS
 
 ## 安装
 
-安装器是上游的，里面换成了这个构建的中继。Python 3.9+，无依赖，不需要管理员权限。在仓库根目录
-运行。
+安装器是上游的，里面换成了这个构建的中继。Python 3.9+，只用标准库（Pillow 是压缩当前图片的可选
+依赖），不需要管理员权限。在仓库根目录运行。
 
 <details>
 <summary><strong>Windows</strong></summary>
@@ -296,6 +328,18 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 | `-StateDir` | 启动器、identity key 与日志所在目录，默认 `%USERPROFILE%\.codex-overload-fix`。 |
 | `-NoAutostart` | 只生成启动器，不注册登录自启动。 |
 | `-NoConfig` | 不改 `config.toml`，只打印要粘贴的片段。 |
+| `-MaxAttempts` | 每个请求的重试次数，默认 30；实测配置用 60。 |
+| `-TotalBudget` | 每个请求的重试总秒数，默认 300；实测配置用 600。 |
+| `-RetryAfterCap` | 上游 `Retry-After` 上限，默认 30 秒；实测配置用 15 秒。 |
+| `-ImageBudget` | 图片输入的目标字节数，默认 0（关闭）；实测配置用 1048576。 |
+
+实测配置（这台机器上实际运行的参数）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 `
+  -Proxy http://127.0.0.1:7897 -MaxAttempts 60 -TotalBudget 600 `
+  -RetryAfterCap 15 -ImageBudget 1048576
+```
 
 安装器会定位 Python；在创建任何状态之前预检 `config.toml`；注册隐藏的 `wscript` 启动器与
 WMI 拉起的看门狗到 `HKCU\...\Run`；等待签名就绪校验；最后才改配置。看门狗走
@@ -315,8 +359,16 @@ bash scripts/install-mac.sh
 
 注册用户级 LaunchAgent（`~/Library/LaunchAgents/com.codex-overload-fix.relay.plist`），
 `KeepAlive` 自动重启；不需要管理员权限，也没有看门狗脚本。选项：`--port`、`--proxy`、
-`--python-path`、`--state-dir`、`--no-autostart`、`--no-config`、`--dry-run`（只打印 plist，
-不改任何东西）。卸载：`scripts/uninstall-mac.sh`；加 `--purge` 同时删除日志。
+`--python-path`、`--state-dir`、`--max-attempts`、`--total-budget`、`--retry-after-cap`、
+`--image-budget`、`--no-autostart`、`--no-config`、`--dry-run`（只打印 plist，不改任何东西）。
+实测配置：
+
+```bash
+bash scripts/install-mac.sh --proxy http://127.0.0.1:7897 \
+  --max-attempts 60 --total-budget 600 --retry-after-cap 15 --image-budget 1048576
+```
+
+卸载：`scripts/uninstall-mac.sh`；加 `--purge` 同时删除日志。
 
 </details>
 
@@ -331,8 +383,14 @@ bash scripts/install-linux.sh
 
 注册 systemd `--user` 服务（`~/.config/systemd/user/codex-overload-fix.service`），
 `Restart=always`；不需要 root、不需要 sudo。选项与 macOS 一致，另加 `--linger`（或
-`loginctl enable-linger $USER`），让通过 SSH 使用的机器在退出登录后仍然运行。没有 `logind` 的
-WSL2/容器会写好 unit 并打印手动启动命令。卸载：`scripts/uninstall-linux.sh`。
+`loginctl enable-linger $USER`），让通过 SSH 使用的机器在退出登录后仍然运行。同样的实测配置：
+
+```bash
+bash scripts/install-linux.sh --proxy http://127.0.0.1:7897 \
+  --max-attempts 60 --total-budget 600 --retry-after-cap 15 --image-budget 1048576
+```
+
+没有 `logind` 的 WSL2/容器会写好 unit 并打印手动启动命令。卸载：`scripts/uninstall-linux.sh`。
 
 </details>
 
@@ -378,7 +436,9 @@ unit/plist 但不启动；手动启动中继后重跑安装器，或者自己写
 任意支持 Python 3.9+ 的系统——不装脚本、不注册自启动：
 
 ```bash
-python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-base 1 --backoff-max 8
+python3 relay/relay.py --port 8787 --log relay.log \
+  --max-attempts 60 --backoff-base 1 --backoff-max 8 \
+  --total-budget 600 --retry-after-cap 15 --image-budget 1048576
 ```
 
 然后写入同样的两行配置并重启 Codex。中继自己的参数与默认值：
@@ -388,12 +448,16 @@ python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-b
 | `--port` | 8787 | 本地监听端口。 |
 | `--upstream` | `chatgpt.com/backend-api/codex` | 上游主机、路径前缀，或 `http://host:port`（本地纯 HTTP 上游）。 |
 | `--proxy` | 无 | 上游连接的 HTTP 代理；不修改系统级代理。 |
-| `--max-attempts` | 30 | 尝试次数硬上限，回合不会无限重试。 |
-| `--total-budget` | 300 秒 | 所有尝试的总时间。 |
+| `--max-attempts` | 30 | 尝试次数硬上限，回合不会无限重试；实测配置用 60。 |
+| `--total-budget` | 300 秒 | 所有尝试的总时间；实测配置用 600 秒。 |
 | `--backoff-base` / `--backoff-max` | 1 秒 / 8 秒 | 指数退避的上下界。 |
-| `--retry-after-cap` | 30 秒 | 内嵌或 HTTP `Retry-After` 提示的上限。 |
+| `--retry-after-cap` | 30 秒 | 内嵌或 HTTP `Retry-After` 提示的上限；实测配置用 15 秒。 |
 | `--commit-deadline` | 120 秒 | 决定是否重试时，流头最多被扣留多久。 |
 | `--prelude-limit` | 1 MiB | 提交前最多缓冲多少流头；超过则保守提交。 |
+| `--image-budget` | 0（关闭） | `/responses` 的图片字节预算；历史图片变文本标记，当前图片转 JPEG。实测配置用 1048576。 |
+| `--image-max-edge` | 1280 | 重压当前图片时的最长边。 |
+| `--image-quality` | 85 | 当前图片的 JPEG 质量。 |
+| `--image-min-bytes` | 65536 | 小于此字节数的原图保持不动。 |
 | `--timeout` | 600 秒 | socket / 响应超时。 |
 | `--stream-idle-timeout` | 等于 `--timeout` | 关闭停滞的 SSE 流，不重放 POST。 |
 | `--log` | 无 | 日志文件。记录事件类型与体积统计，不记录负载；旧版本日志可能含片段。 |
@@ -451,15 +515,19 @@ Skill 位于 `skills/codex-overload-fix/`。请保留完整仓库目录：Skill 
 
 - **它不碰你的凭据。** 请求带着 Codex 已经发过的头转发，包括 OAuth token。中继不存储、不记录、
   也不把它们发往别处。
-- **它不改请求体。** 逐字节透传，包括 zstd 压缩体。日志只记事件类型与体积统计，不记事件负载；
-  旧版本日志可能含片段。
+- **只有你显式开启时它才改写请求体。** `--image-budget 0`（默认）时逐字节透传，包括 zstd 压缩
+  体；预算为正时只改写 `/responses` 里的图片部分，认证头和其他 JSON 字段保持不变。日志只记
+  事件类型与体积统计，不记事件负载；旧版本日志可能含片段，路径日志行包含查询字符串。
 - **它不绕过限制。** 它重试的是一个服务器已经拒绝服务的请求，走的是官方内置 provider 的端点
   覆盖；不共享凭据、不使用账号池、中间没有第三方服务器。唯一的监听在回环上。
 - **只在提交输出前重试。** 第一个真实 token 之后，后续事件与错误原样转发，由客户端决定恢复。
 - **只改一个文件里的两处。** 配置拼接器来自上游；备份与逐字节卸载由
   `tests/test_configure_codex.py` 验证。
-- **账号风险不为零。** 任何改变请求时序的客户端都超出默认行为。保守起见，把 `--max-attempts`
-  降到 10 并拉长退避。
+- **账号风险不为零。** 任何改变请求时序的客户端都超出默认行为。实测配置（60 次、600 秒、
+  15 秒上限）比保守默认值（30/300/30）更耐心、会发更多重试。保守起见，保持默认，或把
+  `--max-attempts` 降到 10 并拉长退避。
+- **图片改写有上下文代价。** 历史图片是删除，不是摘要。模型若需要重看旧截图，请在当前回合重新
+  附上。压缩需要 Pillow；没有 Pillow 时历史图片仍会丢弃，但当前图片不会重压。
 
 <br>
 
@@ -472,7 +540,15 @@ Skill 位于 `skills/codex-overload-fix/`。请保留完整仓库目录：Skill 
 - **输出开始之后的任何事。** 提交后的失败属于客户端；中继不会重放已提交输出。
 - **不认 `openai_base_url` 的客户端**，或无法从 WebSocket 回落到 HTTP/SSE 的客户端。那中继就
   不在链路上，我会直说，而不是假装连上了。
-- **让大线程变小。** 中继不压缩负载；上面那几条免费杠杆才会。
+- **云执行器。** `codex exec-server --remote ...` 直连云端，不经过 `127.0.0.1:8787`；这条链路
+  中继帮不上。
+- **很大的文本与工具输出。** `--image-budget` 只动图片。27 MB 的 `custom_tool_call_output`
+  仍是 27 MB，而且每次重试都会重发。上面的免费杠杆仍然需要。
+- **所有图片格式与元数据。** 只处理简单的 `data:image/png|jpeg|webp` URL；GIF/SVG 和
+  `http(s)` 图片 URL 不动；EXIF 方向、ICC 色彩、透明通道不保留；动画 WebP 可能被压平。历史
+  图片被替换后，模型会丢失那部分视觉上下文。
+- **所有路径形态。** 归一化只覆盖开头的 `/v1` 和重复的 `/backend-api/codex`，且仅限 Codex
+  上游；不改写 Chat Completions 路径、结尾斜杠或 absolute-form 请求目标。
 
 <br>
 

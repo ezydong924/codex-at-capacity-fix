@@ -6,12 +6,14 @@ https://chatgpt.com/backend-api/codex, retrying when the upstream answers
 with a server-overload ("Selected model is at capacity") response instead of
 handing that failure straight to Codex.
 
-Everything is byte-transparent: request bodies (including zstd-compressed
-ones) and auth headers are forwarded untouched. Only the very start of the
-SSE stream is inspected to decide whether the attempt succeeded.
+Byte-transparent by default: request bodies and auth headers are forwarded
+untouched. With --image-budget, older images are replaced by text markers and
+the current turn's images are recompressed to fit the budget. Only the very
+start of the SSE stream is inspected to decide whether the attempt succeeded.
 """
 
 import argparse
+import base64
 import gzip
 import contextlib
 import email.utils
@@ -23,6 +25,7 @@ import json
 import math
 import os
 import random
+import re
 import select
 import socket
 import socketserver
@@ -30,8 +33,14 @@ import sys
 import threading
 import time
 import zlib
+from collections import OrderedDict
 from urllib.parse import urlsplit, parse_qs
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:
+    from PIL import Image
+except Exception:  # Pillow is optional; image budget still drops old images
+    Image = None
 
 HOP_BY_HOP = {
     "connection",
@@ -53,6 +62,39 @@ OVERLOAD_CODES = {
     "flex_unavailable",
     "queue_full",
 }
+
+IMAGE_DATA_URL = re.compile(r"data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+")
+IMAGE_OMITTED = "[older image omitted by relay to keep the request small; re-view if needed]"
+IMAGE_CACHE = OrderedDict()
+IMAGE_CACHE_BYTES = 0
+IMAGE_CACHE_LIMIT = 128 << 20
+IMAGE_CACHE_LOCK = threading.Lock()
+IMAGE_ESTIMATES = {1280: 143 << 10, 1024: 93 << 10, 768: 55 << 10, 640: 40 << 10}
+CODEX_PATH_PREFIX = "/backend-api/codex"
+
+
+def normalize_codex_path(path, enabled=True):
+    """Accept clients that put /v1 or /backend-api/codex in their base_url.
+
+    The relay already prepends the Codex prefix upstream, so those extra
+    segments would otherwise produce /backend-api/codex/v1/... and 404.
+    """
+    if not enabled:
+        return path
+    parsed = urlsplit(path)
+    original = parsed.path or "/"
+    normalized = original
+    while True:
+        before = normalized
+        if normalized == CODEX_PATH_PREFIX or normalized.startswith(CODEX_PATH_PREFIX + "/"):
+            normalized = normalized[len(CODEX_PATH_PREFIX):] or "/"
+        if normalized == "/v1" or normalized.startswith("/v1/"):
+            normalized = normalized[3:] or "/"
+        if normalized == before:
+            break
+    if normalized == original:
+        return path
+    return normalized + (("?" + parsed.query) if parsed.query else "")
 
 
 # Classifier and framing adapted from lighthouser-agent and ballardmandy69;
@@ -302,6 +344,257 @@ def forward_headers(handler):
     return out
 
 
+def image_settings(max_edge, quality):
+    settings = [(max_edge, quality)]
+    for edge, q in ((1024, 80), (768, 75), (640, 70)):
+        if edge < max_edge or (edge == max_edge and q < quality):
+            settings.append((edge, q))
+    return settings
+
+
+def cache_get(key):
+    with IMAGE_CACHE_LOCK:
+        data = IMAGE_CACHE.get(key)
+        if data is None:
+            return None
+        IMAGE_CACHE.move_to_end(key)
+        return data
+
+
+def cache_put(key, data):
+    global IMAGE_CACHE_BYTES
+    with IMAGE_CACHE_LOCK:
+        old = IMAGE_CACHE.pop(key, None)
+        if old is not None:
+            IMAGE_CACHE_BYTES -= len(old)
+        IMAGE_CACHE[key] = data
+        IMAGE_CACHE_BYTES += len(data)
+        while IMAGE_CACHE_BYTES > IMAGE_CACHE_LIMIT and IMAGE_CACHE:
+            _, old = IMAGE_CACHE.popitem(last=False)
+            IMAGE_CACHE_BYTES -= len(old)
+
+
+def jpeg_bytes(raw, max_edge, quality):
+    if Image is None:
+        return None
+    key = (hashlib.sha256(raw).digest(), max_edge, quality)
+    cached = cache_get(key)
+    if cached is not None:
+        return cached
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.width * im.height > 40_000_000:
+                return None
+            im.load()
+            resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+            if max(im.size) > max_edge:
+                im.thumbnail((max_edge, max_edge), resample)
+            if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                im = im.convert("RGBA")
+                background = Image.new("RGB", im.size, (255, 255, 255))
+                background.paste(im, mask=im.split()[-1])
+                im = background
+            else:
+                im = im.convert("RGB")
+            out = io.BytesIO()
+            im.save(out, "JPEG", quality=quality, optimize=True)
+            data = out.getvalue()
+    except Exception:
+        return None
+    if len(data) >= len(raw) * 0.9:
+        return None
+    cache_put(key, data)
+    return data
+
+
+def image_part(value, historical, edge, quality, stats):
+    url = value.get("image_url")
+    if not isinstance(url, str) or not url.startswith("data:image/"):
+        return value
+    if historical:
+        stats["dropped"] += 1
+        stats["old_bytes"] += len(url) * 3 // 4
+        stats["new_bytes"] += len(IMAGE_OMITTED)
+        return {"type": "input_text", "text": IMAGE_OMITTED}
+    match = IMAGE_DATA_URL.fullmatch(url)
+    if not match:
+        return value
+    try:
+        raw = base64.b64decode(url.split(",", 1)[1])
+    except Exception:
+        return value
+    if len(raw) < stats["min_bytes"]:
+        return value
+    out = jpeg_bytes(raw, edge, quality)
+    if out is None:
+        return value
+    stats["compressed"] += 1
+    stats["old_bytes"] += len(raw)
+    stats["new_bytes"] += len(out)
+    value = dict(value)
+    value["image_url"] = "data:image/jpeg;base64," + base64.b64encode(out).decode("ascii")
+    return value
+
+
+def rewrite_value(value, historical, edge, quality, stats, depth=0):
+    if depth > 12:
+        return value
+    if isinstance(value, dict):
+        if value.get("type") == "input_image":
+            return image_part(value, historical, edge, quality, stats)
+        for key, item in value.items():
+            value[key] = rewrite_value(item, historical, edge, quality, stats, depth + 1)
+        return value
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            value[index] = rewrite_value(item, historical, edge, quality, stats, depth + 1)
+        return value
+    if not isinstance(value, str) or len(value) < 4096 or "data:image/" not in value:
+        return value
+    if value.lstrip()[:1] in ("[", "{"):
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            parsed = rewrite_value(parsed, historical, edge, quality, stats, depth + 1)
+            return json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
+    def replace(match):
+        if historical:
+            stats["dropped"] += 1
+            stats["old_bytes"] += len(match.group(0)) * 3 // 4
+            stats["new_bytes"] += len(IMAGE_OMITTED)
+            return IMAGE_OMITTED
+        part = image_part({"type": "input_image", "image_url": match.group(0)},
+                          False, edge, quality, stats)
+        return part.get("image_url", match.group(0))
+    return IMAGE_DATA_URL.sub(replace, value)
+
+
+def count_images(value, depth=0):
+    if depth > 12:
+        return 0
+    if isinstance(value, dict):
+        url = value.get("image_url")
+        if value.get("type") == "input_image" and isinstance(url, str) and url.startswith("data:image/"):
+            return 1
+        return sum(count_images(item, depth + 1) for item in value.values())
+    if isinstance(value, list):
+        return sum(count_images(item, depth + 1) for item in value)
+    if not isinstance(value, str) or "data:image/" not in value:
+        return 0
+    if value.startswith("data:image/"):
+        return 1
+    if len(value) > 4096 and value.lstrip()[:1] in ("[", "{"):
+        try:
+            return count_images(json.loads(value), depth + 1)
+        except ValueError:
+            pass
+    return len(IMAGE_DATA_URL.findall(value))
+
+
+def last_user_index(items):
+    last = 0
+    for index, item in enumerate(items):
+        if isinstance(item, dict) and item.get("type") == "message" and item.get("role") == "user":
+            last = index
+    return last
+
+
+def decode_body(encoding, body):
+    try:
+        if encoding in ("", "identity"):
+            return body
+        if encoding == "gzip":
+            return gzip.decompress(body)
+        if encoding == "deflate":
+            return zlib.decompress(body)
+        if encoding == "zstd":
+            try:
+                from compression import zstd
+                return zstd.decompress(body)
+            except Exception:
+                import zstandard
+                return zstandard.ZstdDecompressor().decompress(body, max_output_size=64 << 20)
+    except Exception:
+        return None
+    return None
+
+
+def encode_body(encoding, raw):
+    try:
+        if encoding in ("", "identity"):
+            return raw
+        if encoding == "gzip":
+            return gzip.compress(raw, compresslevel=6)
+        if encoding == "deflate":
+            return zlib.compress(raw, 6)
+        if encoding == "zstd":
+            try:
+                from compression import zstd
+                return zstd.compress(raw)
+            except Exception:
+                import zstandard
+                return zstandard.ZstdCompressor().compress(raw)
+    except Exception:
+        return None
+    return None
+
+
+def rewrite_request_body(body, encoding, budget, max_edge=1280, quality=85, min_bytes=65536):
+    if budget <= 0 or not body:
+        return body, None
+    raw = decode_body(encoding, body)
+    if raw is None:
+        return body, None
+    try:
+        doc = json.loads(raw)
+    except (ValueError, TypeError):
+        return body, None
+    if not isinstance(doc, dict):
+        return body, None
+    items = doc.get("input")
+    if not isinstance(items, list):
+        return body, None
+    if not count_images(items):
+        return body, None
+    settings = image_settings(max_edge, quality)
+    current_images = count_images(items[last_user_index(items):])
+    start = 0
+    if current_images and Image is not None:
+        per_image = budget // current_images
+        for index, (edge, _) in enumerate(settings):
+            if IMAGE_ESTIMATES.get(edge, 1 << 20) <= per_image or index == len(settings) - 1:
+                start = index
+                break
+    stats = None
+    new_raw = raw
+    for index in range(start, len(settings)):
+        edge, q = settings[index]
+        candidate = json.loads(raw)
+        items = candidate.get("input")
+        cut = last_user_index(items)
+        stats = {"dropped": 0, "compressed": 0, "old_bytes": 0, "new_bytes": 0,
+                 "min_bytes": min_bytes, "edge": edge, "quality": q}
+        for position, item in enumerate(items):
+            items[position] = rewrite_value(item, position < cut, edge, q, stats)
+        new_raw = json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode()
+        if stats["new_bytes"] <= budget or index == len(settings) - 1:
+            break
+    if stats is None:
+        return body, None
+    stats["active"] = bool(stats["dropped"] or stats["compressed"])
+    if not stats["active"]:
+        return body, stats
+    new_body = encode_body(encoding, new_raw)
+    if new_body is None or len(new_body) >= len(body):
+        stats["active"] = False
+        return body, stats
+    stats["before"] = len(body)
+    stats["after"] = len(new_body)
+    return new_body, stats
+
+
 def classify_event(payload):
     """Only known empty setup events may be buffered; unknown output commits."""
     try:
@@ -433,6 +726,8 @@ def analyze(handler, body):
         doc = json.loads(raw)
     except Exception as exc:  # noqa: BLE001
         return f" analyze-failed({exc.__class__.__name__})"
+    if not isinstance(doc, dict):
+        return " analyze-skipped(non-object-json)"
 
     parts = []
     if doc.get("model"):
@@ -452,6 +747,10 @@ def analyze(handler, body):
     if isinstance(items, list):
         by = {}
         for it in items:
+            if not isinstance(it, dict):
+                b = len(json.dumps(it, ensure_ascii=False).encode())
+                by["?"] = by.get("?", 0) + b
+                continue
             role = it.get("type") or "?"
             if role == "message":
                 role = "msg:" + (it.get("role") or "?")
@@ -499,7 +798,13 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send_simple(404, {"Content-Type": "text/plain"}, b"not found\n")
             return
-        path = self.path
+        cport = self.client_address[1]
+        path = normalize_codex_path(
+            self.path,
+            ARGS.upstream_prefix.rstrip("/").endswith(CODEX_PATH_PREFIX),
+        )
+        if path != self.path:
+            log(f"[{cport}] path normalized {self.path} -> {path}")
         upstream_path = ARGS.upstream_prefix + path
         body = read_request_body(self)
         headers = forward_headers(self)
@@ -508,8 +813,21 @@ class Handler(BaseHTTPRequestHandler):
         if not is_responses:
             self._passthrough(upstream_path, headers, body)
             return
-
-        cport = self.client_address[1]
+        if getattr(ARGS, "image_budget", 0):
+            encoding = (self.headers.get("Content-Encoding") or "").lower()
+            body, image_stats = rewrite_request_body(
+                body, encoding, ARGS.image_budget,
+                getattr(ARGS, "image_max_edge", 1280),
+                getattr(ARGS, "image_quality", 85),
+                getattr(ARGS, "image_min_bytes", 65536),
+            )
+            if image_stats and image_stats.get("active"):
+                pillow = "yes" if Image is not None else "no"
+                log(f"[{cport}] image_budget dropped={image_stats['dropped']} "
+                    f"compressed={image_stats['compressed']} "
+                    f"{image_stats['old_bytes']}B->{image_stats['new_bytes']}B "
+                    f"body={image_stats['before']}B->{image_stats['after']}B "
+                    f"edge={image_stats['edge']} q={image_stats['quality']} pillow={pillow}")
         log(f"[{cport}] {self.command} {path} ({len(body)}B){analyze(self, body)}")
         deadline = time.monotonic() + ARGS.total_budget
         attempt_no = 0
@@ -714,6 +1032,15 @@ def main():
                    help="max seconds to hold the stream head while deciding to retry")
     p.add_argument("--prelude-limit", type=int, default=1048576,
                    help="maximum buffered SSE head in bytes before conservative commit (default: 1 MiB)")
+    p.add_argument("--image-budget", type=int, default=0,
+                   help="opt-in: shrink /responses images to this many bytes (0 disables); "
+                        "historical images become text markers, current-turn images become JPEG")
+    p.add_argument("--image-max-edge", type=int, default=1280,
+                   help="longest edge in pixels when recompressing current-turn images (default: 1280)")
+    p.add_argument("--image-quality", type=int, default=85,
+                   help="JPEG quality for current-turn images (default: 85)")
+    p.add_argument("--image-min-bytes", type=int, default=65536,
+                   help="leave raw images smaller than this untouched (default: 64 KiB)")
     p.add_argument("--timeout", type=float, default=600.0)
     p.add_argument("--stream-idle-timeout", type=positive_seconds, default=None,
                    help="max seconds without upstream bytes in an SSE response (default: --timeout); "
@@ -723,6 +1050,14 @@ def main():
     ARGS = p.parse_args()
     if not 1 <= ARGS.prelude_limit <= 16 * 1024 * 1024:
         p.error("--prelude-limit must be 1..16777216 bytes")
+    if ARGS.image_budget < 0:
+        p.error("--image-budget must be >= 0")
+    if not 256 <= ARGS.image_max_edge <= 4096:
+        p.error("--image-max-edge must be 256..4096 pixels")
+    if not 40 <= ARGS.image_quality <= 95:
+        p.error("--image-quality must be 40..95")
+    if not 0 <= ARGS.image_min_bytes <= 8 * 1024 * 1024:
+        p.error("--image-min-bytes must be 0..8388608 bytes")
     ARGS.identity_key = b""
     with open(__file__, "rb") as f:
         ARGS.relay_digest = hashlib.sha256(f.read()).hexdigest()

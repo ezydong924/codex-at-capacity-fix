@@ -43,6 +43,8 @@ Use Python 3.9+ and the bundled platform installer, running from the runtime roo
 
 Pass a user-supplied HTTP proxy with `-Proxy` on Windows or `--proxy` on Unix. Do not guess a proxy or modify machine-wide proxy settings. If a port is occupied or configuration preflight refuses, stop and report the reason; do not kill unknown processes or hand-rewrite the TOML. For older relay installations, follow the README upgrade procedure and restore configuration before stopping the relay.
 
+The opt-in measured profile is `--max-attempts 60 --total-budget 600 --retry-after-cap 15 --image-budget 1048576` (Windows: `-MaxAttempts 60 -TotalBudget 600 -RetryAfterCap 15 -ImageBudget 1048576`). Use it only when the user asks for the same profile, and state the tradeoff first: more retries send more load when upstream is struggling, and historical images are replaced by text markers, so the model loses that visual context. Image compression needs Pillow; without it, historical images are still dropped. The image budget does not shrink text or tool output. `/v1` path normalization covers only a leading `/v1` and a duplicated `/backend-api/codex` on a Codex upstream; the cloud executor bypasses the relay.
+
 Use the corresponding `uninstall.ps1`, `uninstall-mac.sh`, or `uninstall-linux.sh` to remove it. Do not purge retained logs or backups unless requested. Preserve a custom state directory and CODEX_HOME selection. Installing a skill never grants permission to post messages, change accounts, or upload diagnostic data.
 
 ## Verify and report

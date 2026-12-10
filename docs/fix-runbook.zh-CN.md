@@ -26,7 +26,13 @@
 - 端口被占用或预检拒绝时：停止并报告原因，不要杀未知进程，不要手改 TOML。
 - 中转只在本机转发客户端已有的认证头，安装只改本地配置，不换账号、不改配额、不改 provider 身份。
 - 重试只发生在首个输出 token 之前，输出不会重复。
-- 需要 Python 3.9+，只用标准库，无需 pip。
+- 需要 Python 3.9+，只用标准库，无需 pip。Pillow 可选，只影响当前图片能否重压；没有它，历史
+  图片仍会被替换。
+- `--image-budget 0` 时请求体逐字节透传；预算为正时只改写图片部分，不要声称请求体完全未动。
+  历史图片是被丢弃而非摘要，视觉上下文会丢失。
+- 路径归一化只覆盖开头的 `/v1` 和重复的 `/backend-api/codex`，且仅限 Codex 上游；不要承诺
+  Chat Completions、结尾斜杠或 absolute-form 的改写。
+- 云执行器（`codex exec-server --remote ...`）不走本地 relay，不要声称已覆盖。
 
 ## 3. 第 0 步：在本地离线证明修复有效（不需要账号）
 
@@ -36,15 +42,21 @@
 python tools/verify_fix.py
 ```
 
-预期最后一行：
+预期最后几行：
 
 ```
+VERIFY scenario=hidden-overload-and-silent-eof-retried result=PASS calls=3 elapsed=...
+VERIFY scenario=post-commit-drop-not-replayed result=PASS calls=1 elapsed=...
+VERIFY scenario=json-passthrough-untouched result=PASS calls=1 elapsed=...
+VERIFY scenario=codex-v1-path-normalized result=PASS calls=1 elapsed=...
+VERIFY scenario=historical-image-replaced result=PASS calls=1 elapsed=...
 VERIFY: PASS
 ```
 
 退出码 0。验证器会启动真实 relay、对接一个本地假上游，精确复现故障：空 `Content-Type`、只有
-占位事件的开头、带 319 秒提示的内嵌 overload 事件、静默 EOF、以及输出之后的断流。任一场景 FAIL
-就不要安装，直接把输出报告给用户。
+占位事件的开头、带 319 秒提示的内嵌 overload 事件、静默 EOF、以及输出之后的断流。它还检查
+`GET /v1/models` 到达 Codex 上游时变成 `/backend-api/codex/models`，以及 `--image-budget` 会替换
+历史图片但不丢当前文本。任一场景 FAIL 就不要安装，直接把输出报告给用户。
 
 ## 4. 第 1 步：安装
 
@@ -71,8 +83,19 @@ bash scripts/install-linux.sh
 ```
 
 只有当用户明确说出自己的代理时才传 `-Proxy`/`--proxy`，绝不猜测。其他选项：`--port`、
-`--state-dir`、`--no-autostart`、`--no-config`、`--dry-run`（Windows 对应 `-Port`、`-StateDir`、
-`-NoConfig`）。`--dry-run` 不修改任何东西。
+`--state-dir`、`--max-attempts`、`--total-budget`、`--retry-after-cap`、`--image-budget`、
+`--no-autostart`、`--no-config`、`--dry-run`（Windows 对应 `-Port`、`-StateDir`、
+`-MaxAttempts`、`-TotalBudget`、`-RetryAfterCap`、`-ImageBudget`、`-NoConfig`）。`--dry-run`
+不修改任何东西。
+
+实测配置（60 次、600 秒、15 秒上限、1 MiB 图片预算）是可选方案。只有用户明确要求与原始机器
+相同的参数时才用，并先说明代价：重试更多意味着上游吃紧时负载更大，历史图片会丢上下文。代理
+仍然只在用户命名时添加。
+
+```
+bash scripts/install-linux.sh --max-attempts 60 --total-budget 600 \
+  --retry-after-cap 15 --image-budget 1048576
+```
 
 安装成功的标志：
 
@@ -149,15 +172,24 @@ bash scripts/uninstall-linux.sh
 - 如果客户端不认 `openai_base_url`，或无法从 WebSocket 回落到 HTTP/SSE，relay 就不在链路上，
   如实报告，不要说已连接。
 - 首个输出 token 之后的失败属于客户端，relay 不会重放已提交的输出。
+- 云执行器不在 relay 链路上。
+- `--image-budget` 管的是图片字节，不是请求体总字节。27 MB 的文本/工具输出仍是 27 MB，并且每次
+  重试都会重发。只处理简单的 data-URL PNG/JPEG/WebP；GIF、SVG、`http(s)` 图片 URL，以及
+  EXIF/ICC/透明通道的保留，都不处理。
 
 ## 11. 仓库开发
 
 开发约定（TOML 拼接、卸载顺序、Windows 无窗口启动器、WMI 启动看门狗、发布包构建）见
 [contributing.md](contributing.md)。测试：`python -m unittest discover -s tests`。
 
+Windows 安装器测试 `test_install_selects_a_python_under_a_non_ascii_directory` 在本 checkout 上
+已知失败：生成的启动器把非 ASCII 状态路径写坏了。它与 relay 无关，是既有问题；如实报告为已知
+失败，不要说"测试全过"。
+
 ## 12. 出处与许可
 
 本仓库是 [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)（MIT）的
-独立构建，包含 2026 年 12 月 9 日的静默断流修复。原始版权声明保留在 `LICENSE`。与 OpenAI 无关。
+独立构建，包含 2026 年 12 月 9 日的静默断流修复，以及 2026 年 12 月 10 日的图片预算与路径
+归一化。原始版权声明保留在 `LICENSE`。与 OpenAI 无关。
 
 不要在面向用户的文档里加入推广、捐赠或收集联系方式的内容。许可证：MIT。

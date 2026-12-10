@@ -60,7 +60,14 @@ not a diagnosis.
 - The relay forwards the client's existing auth headers to the official endpoint. Installing it
   changes local config only; it never changes accounts, quota, or provider identity.
 - Retries happen only before the first output token; output is never duplicated.
-- Python 3.9+, standard library only. No pip installs.
+- Python 3.9+, standard library only. No pip installs. Pillow is optional and only enables
+  compression of current-turn images; historical images are replaced even without it.
+- `--image-budget 0` is byte-for-byte passthrough. A positive budget rewrites image parts only; do
+  not claim bodies are untouched when it is enabled. Historical images are discarded, not summarized.
+- Path normalization is limited to a leading `/v1` and a duplicated `/backend-api/codex` on a Codex
+  upstream. Do not promise Chat Completions, trailing-slash, or absolute-form rewriting.
+- The cloud executor (`codex exec-server --remote ...`) bypasses the local relay; do not claim it is
+  covered.
 
 ## 3. Step 0 — prove the fix on this checkout (offline, no account needed)
 
@@ -76,13 +83,16 @@ Expected output ends with:
 VERIFY scenario=hidden-overload-and-silent-eof-retried result=PASS calls=3 elapsed=...
 VERIFY scenario=post-commit-drop-not-replayed result=PASS calls=1 elapsed=...
 VERIFY scenario=json-passthrough-untouched result=PASS calls=1 elapsed=...
+VERIFY scenario=codex-v1-path-normalized result=PASS calls=1 elapsed=...
+VERIFY scenario=historical-image-replaced result=PASS calls=1 elapsed=...
 VERIFY: PASS
 ```
 
 Exit code 0. The verifier launches the real relay against a fake plain-HTTP upstream that reproduces
 the exact failure: empty `Content-Type`, placeholder-only prelude, an embedded overload event with a
-319-second hint, a silent EOF, and a post-output drop. If any scenario FAILs, stop and report the
-output; do not install.
+319-second hint, a silent EOF, and a post-output drop. It also checks that `GET /v1/models` reaches a
+Codex upstream as `/backend-api/codex/models`, and that `--image-budget` replaces a historical image
+without losing the current text. If any scenario FAILs, stop and report the output; do not install.
 
 ## 4. Step 1 — install
 
@@ -107,11 +117,24 @@ bash scripts/install-mac.sh --proxy http://127.0.0.1:7897
 
 ```
 bash scripts/install-linux.sh
+bash scripts/install-linux.sh --proxy http://127.0.0.1:7897
 ```
 
 Pass the user's own HTTP proxy only when they name one; never guess one. Other options:
-`--port`, `--state-dir`, `--no-autostart`, `--no-config`, `--dry-run` (`-NoConfig`, `-StateDir`,
-`-Port` on Windows). `--dry-run` changes nothing.
+`--port`, `--state-dir`, `--max-attempts`, `--total-budget`, `--retry-after-cap`,
+`--image-budget`, `--no-autostart`, `--no-config`, `--dry-run` (`-NoConfig`, `-StateDir`,
+`-Port`, `-MaxAttempts`, `-TotalBudget`, `-RetryAfterCap`, `-ImageBudget` on Windows).
+`--dry-run` changes nothing.
+
+The measured profile (60 attempts, 600 s budget, 15 s cap, 1 MiB image budget) is opt-in. Use it only
+when the user asks for the same profile as the original machine, after stating the tradeoff: more
+retries mean more load when upstream is struggling, and historical images lose visual context.
+Never add a proxy the user did not name.
+
+```
+bash scripts/install-linux.sh --max-attempts 60 --total-budget 600 \
+  --retry-after-cap 15 --image-budget 1048576
+```
 
 Expected success signals:
 
@@ -192,12 +215,12 @@ unless the user asks.
 Use this shape, and fill in only what you actually verified:
 
 - **Scope:** matched, or not matched (with the reason).
-- **Proof:** paste the three scenario lines and `VERIFY: PASS`.
-- **Installed:** yes/no; port; config path; backup path; log path.
+- **Proof:** paste the five scenario lines and `VERIFY: PASS`.
+- **Installed:** yes/no; port; config path; backup path; log path; whether `--image-budget` is on.
 - **Needs the user:** fully restart Codex, then open a new conversation and retry `/compact`.
 - **Undo:** the exact uninstall command for this OS.
 - **Limits:** stopgap; no quota, login, network, or model-quality fix; post-commit failures belong
-  to the client.
+  to the client; large text/tool output is not shrunk; historical images lose visual context.
 - **Not claimed:** live success until the user confirms a normal turn after restart.
 
 ## 11. What this does not fix (state this plainly)
@@ -209,6 +232,10 @@ Use this shape, and fill in only what you actually verified:
   is not in the path; report that instead of claiming success.
 - Failures after the first output token are the client's, not the relay's; the relay will not replay
   committed output.
+- The cloud executor is not in the relay's path.
+- `--image-budget` is image bytes, not total request bytes. A 27 MB text/tool-output body is still
+  27 MB and is re-sent on every retry. Only simple data-URL PNG/JPEG/WebP images are rewritten; GIF,
+  SVG, `http(s)` URLs, EXIF/ICC/transparency preservation are not handled.
 
 ## 12. Repo development and releases
 
@@ -216,10 +243,15 @@ Contributor rules (TOML splicing, uninstall ordering, Windows launcher/no-consol
 watchdog launch via WMI, release zip building) are in [docs/contributing.md](docs/contributing.md).
 Tests: `python -m unittest discover -s tests`.
 
+The Windows installer test `test_install_selects_a_python_under_a_non_ascii_directory` is known to
+fail on this checkout because the generated launcher stores a mangled non-ASCII state path. It is
+pre-existing and unrelated to the relay; report it as a known failure rather than "all tests pass".
+
 ## 13. Attribution and license
 
 This is a standalone build of [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix)
-(MIT), including the December 9, 2026 silent-drop fix. Original copyright notices are retained in
-`LICENSE`. Not affiliated with OpenAI.
+(MIT), including the December 9, 2026 silent-drop fix and the December 10, 2026 image-budget and
+path-normalization additions. Original copyright notices are retained in `LICENSE`. Not affiliated
+with OpenAI.
 
 Do not add promotion, donation, or contact-collection content to user-facing docs. License: MIT.

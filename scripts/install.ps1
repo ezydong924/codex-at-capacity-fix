@@ -22,6 +22,20 @@
 .PARAMETER NoConfig
     Do not edit config.toml; print the snippet to paste instead.
 
+.PARAMETER ImageBudget
+    Opt-in request image budget in bytes; 0 (default) keeps byte-transparent
+    passthrough. Historical images become text markers and current-turn images
+    are recompressed to JPEG.
+
+.PARAMETER MaxAttempts
+    Retry attempts per request (default 30).
+
+.PARAMETER TotalBudget
+    Total seconds spent retrying one request (default 300).
+
+.PARAMETER RetryAfterCap
+    Cap on an upstream Retry-After hint in seconds (default 30).
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -Proxy http://127.0.0.1:7897
 #>
@@ -30,6 +44,10 @@ param(
     [int]$Port = 8787,
     [string]$Proxy = "",
     [string]$StateDir = "",
+    [int]$ImageBudget = 0,
+    [int]$MaxAttempts = 30,
+    [double]$TotalBudget = 300,
+    [double]$RetryAfterCap = 30,
     [switch]$NoAutostart,
     [switch]$NoConfig
 )
@@ -139,16 +157,24 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 # ---------------------------------------------------------------- build command
+if ($ImageBudget -lt 0) { throw '-ImageBudget must be >= 0.' }
+if ($MaxAttempts -lt 1) { throw '-MaxAttempts must be >= 1.' }
+if ($TotalBudget -le 0) { throw '-TotalBudget must be > 0.' }
+if ($RetryAfterCap -le 0) { throw '-RetryAfterCap must be > 0.' }
+$totalText = $TotalBudget.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+$retryText = $RetryAfterCap.ToString([System.Globalization.CultureInfo]::InvariantCulture)
 $argList = @(
     "--port $Port",
     "--log `"$logPath`"",
     "--identity-file `"$identityFile`"",
-    '--max-attempts 30',
+    "--max-attempts $MaxAttempts",
     '--backoff-base 1',
     '--backoff-max 8',
-    '--total-budget 300',
-    '--commit-deadline 120'
+    "--total-budget $totalText",
+    '--commit-deadline 120',
+    "--retry-after-cap $retryText"
 )
+if ($ImageBudget -gt 0) { $argList += "--image-budget $ImageBudget" }
 if ($Proxy) { $argList += "--proxy $Proxy" }
 $innerCmd = '"' + $python + '" "' + $relayPy + '" ' + ($argList -join ' ')
 

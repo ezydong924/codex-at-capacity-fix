@@ -197,7 +197,7 @@ that arrive *after* a 200 has already been sent.
 | WebSocket upgrade | Local 426, client falls back to HTTP/SSE | Same | Avoids tunneling a persistent upgrade through the wrong reader. |
 | Provider identity | Built-in `openai` + root `openai_base_url` | Same | Preserves existing chats. No `openai-retry` provider. |
 | Config editing | Span splice, backup, byte-identical uninstall | Same | The installers are upstream's. |
-| Offline end-to-end proof | None | `tools/verify_fix.py`, three scenarios | You can verify the fix without an account or network. |
+| Offline end-to-end proof | None | `tools/verify_fix.py`, five scenarios | You can verify the fix without an account or network. |
 | Deterministic AI runbook | None | `AGENTS.md` + Chinese mirror | An agent can follow exact steps and check success criteria. |
 
 <br>
@@ -205,8 +205,8 @@ that arrive *after* a 200 has already been sent.
 ## Update · December 9, 2026: what changed
 
 `relay/relay.py` is still a single file (a shim, in the upstream's vocabulary), still stdlib-only, still byte-transparent for everything it
-does not need to touch. Request bodies (including zstd-compressed ones), auth headers, and SSE
-payloads are forwarded untouched. The differences:
+does not need to touch. With `--image-budget 0` (the default), request bodies (including
+zstd-compressed ones), auth headers, and SSE payloads are forwarded untouched. The differences:
 
 - **Empty `Content-Type` is parsed as SSE**, so an embedded overload event is visible instead of
   being forwarded blind.
@@ -228,6 +228,39 @@ Field notes from the fix, kept honest: a fresh session returned `PONG` after thr
 retries; a 263 KB / 363-item thread answered after six connect errors plus one 319-second hint
 capped to 30 seconds. Those are two observations, not a promise about your account.
 
+## Update · December 10, 2026: smaller requests, fewer 404s
+
+The retry fix was not the end of the story. Two days of relay logs showed that the requests most
+likely to hit `server_is_overloaded` or a silent EOF were also the largest: 27–55 MB bodies, mostly
+images echoed back by tools and long tool outputs. The retry loop was patient, but every retry
+re-sent the same giant body, so it amplified load exactly when the upstream was struggling.
+
+This build adds three opt-in safeguards:
+
+- **`--image-budget BYTES`** rewrites `/responses` request bodies before they leave the machine.
+  Images older than the current user turn become a short text marker; images in the current turn
+  are recompressed to JPEG with a 1280 px longest edge and quality 85. Only simple
+  `data:image/png|jpeg|webp` URLs are handled. The flag is off by default (`0`); the measured
+  profile uses `1048576` (1 MiB of image bytes). A request with no images is returned untouched
+  without a JSON round-trip.
+- **`/v1` path normalization** for a Codex upstream. A client that appends `/v1` to
+  `openai_base_url` used to produce `/backend-api/codex/v1/responses` and a 404. The relay now
+  strips a leading `/v1` and a duplicated `/backend-api/codex`, but only when `--upstream` ends
+  with `/backend-api/codex`.
+- **Non-object JSON no longer crashes the analyzer.** `[]`, `"x"`, and `123` are valid JSON but not
+  valid request documents; they now pass through and are logged as
+  `analyze-skipped(non-object-json)` instead of dropping the connection.
+
+Measured on the live relay (2026-12-10): six image-budget events, 186 historical images dropped and
+8 current-turn images compressed, image bytes 12,653,322 → 1,295,932, and one request body
+21,988,263 → 6,839,205 bytes before a first attempt that succeeded. The `/v1/models` probe changed
+from 404 to 401 (normalized path, no credentials), and `[]` to `/v1/responses` changed from an empty
+connection drop to 401.
+
+These are size and routing fixes, not capacity. A 27 MB text/tool-output body is still 27 MB; the
+relay does not rewrite text. And dropping historical images trades context for transport: the model
+will not see them again unless Codex re-attaches them.
+
 <br>
 
 ## Proof, not vibes
@@ -247,10 +280,12 @@ EOF, and a drop after output has begun — and asserts:
 VERIFY scenario=hidden-overload-and-silent-eof-retried result=PASS calls=3 elapsed=...
 VERIFY scenario=post-commit-drop-not-replayed result=PASS calls=1 elapsed=...
 VERIFY scenario=json-passthrough-untouched result=PASS calls=1 elapsed=...
+VERIFY scenario=codex-v1-path-normalized result=PASS calls=1 elapsed=...
+VERIFY scenario=historical-image-replaced result=PASS calls=1 elapsed=...
 VERIFY: PASS
 ```
 
-What the three scenarios actually prove:
+What the five scenarios actually prove:
 
 1. **Hidden overload + silent EOF are retried.** Three upstream calls: one embedded overload with a
    319 s hint (capped), one placeholder prelude followed by a silent close, one good stream. The
@@ -259,8 +294,12 @@ What the three scenarios actually prove:
 2. **A post-commit drop is not replayed.** One upstream call; the partial output is forwarded as-is.
    The relay does not reconnect behind the client's back.
 3. **Plain JSON is not touched.** One call, identical bytes back.
+4. **A `/v1` client path is normalized.** `GET /v1/models` reaches a Codex upstream as
+   `/backend-api/codex/models`, not `/backend-api/codex/v1/models`.
+5. **Historical images are replaced, current text survives.** A large data-URL image in an older
+   user message is swapped for the text marker; the current request text is still present.
 
-The verifier lowers the cap to 0.2 s so the run finishes in about a second; the mechanism under
+The verifier lowers the cap to 0.2 s so no scenario sleeps through a real hint; the mechanism under
 test is the same one that caps 319 s to 30 s in normal use.
 
 No account, no network, no Codex install. If it does not print `VERIFY: PASS` with exit code 0 on
@@ -299,8 +338,8 @@ So the second half of the fix is free and has nothing to do with this repository
 - **Drop unused skills, plugins, and memory.** They are part of the payload on every turn, even if
   you never use them in that conversation.
 - **Watch large tool echoes.** A turn that attaches a reference image or pastes a large file starts
-  big; tool definitions and echoed outputs add to it. The relay can retry a big request, but it
-  cannot make the request smaller.
+  big; tool definitions and echoed outputs add to it. The relay can retry a big request, and
+  `--image-budget` can shrink image parts, but it cannot shrink text or tool output.
 
 None of this reduces the rejection probability to zero if the upstream is genuinely refusing your
 account's requests. It only changes how often you hit the cliff.
@@ -309,8 +348,9 @@ account's requests. It only changes how often you hit the cliff.
 
 ## Install
 
-The installers are the upstream ones, with this build's relay. Python 3.9+, no dependencies, no
-admin rights. Run from the repository root.
+The installers are the upstream ones, with this build's relay. Python 3.9+, stdlib-only (Pillow is
+an optional extra for compressing current-turn images), no admin rights. Run from the repository
+root.
 
 <details>
 <summary><strong>Windows</strong></summary>
@@ -330,6 +370,18 @@ Parameters:
 | `-StateDir` | Where launchers, identity key, and logs live. Default `%USERPROFILE%\.codex-overload-fix`. |
 | `-NoAutostart` | Generate the launchers but do not register the watchdog at login. |
 | `-NoConfig` | Do not edit `config.toml`; print the snippet to paste instead. |
+| `-MaxAttempts` | Retry attempts per request, default 30. The measured profile uses 60. |
+| `-TotalBudget` | Total retry seconds per request, default 300. The measured profile uses 600. |
+| `-RetryAfterCap` | Cap on upstream `Retry-After`, default 30 s. The measured profile uses 15 s. |
+| `-ImageBudget` | Shrink image inputs to this many bytes; default 0 (off). The measured profile uses 1048576. |
+
+Measured profile used on the machine this build came from:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 `
+  -Proxy http://127.0.0.1:7897 -MaxAttempts 60 -TotalBudget 600 `
+  -RetryAfterCap 15 -ImageBudget 1048576
+```
 
 The installer locates Python, preflights `config.toml` before creating any state, registers a hidden
 `wscript` launcher plus a WMI-started watchdog in `HKCU\...\Run`, waits for the signed readiness
@@ -350,8 +402,16 @@ bash scripts/install-mac.sh
 
 Registers a per-user LaunchAgent (`~/Library/LaunchAgents/com.codex-overload-fix.relay.plist`) with
 `KeepAlive`; no admin rights and no watchdog script. Options: `--port`, `--proxy`,
-`--python-path`, `--state-dir`, `--no-autostart`, `--no-config`, `--dry-run` (prints the plist and
-changes nothing). Undo with `scripts/uninstall-mac.sh`; add `--purge` to also delete the log.
+`--python-path`, `--state-dir`, `--max-attempts`, `--total-budget`, `--retry-after-cap`,
+`--image-budget`, `--no-autostart`, `--no-config`, `--dry-run` (prints the plist and changes
+nothing). For the measured profile:
+
+```bash
+bash scripts/install-mac.sh --proxy http://127.0.0.1:7897 \
+  --max-attempts 60 --total-budget 600 --retry-after-cap 15 --image-budget 1048576
+```
+
+Undo with `scripts/uninstall-mac.sh`; add `--purge` to also delete the log.
 
 </details>
 
@@ -367,6 +427,13 @@ bash scripts/install-linux.sh
 Registers a systemd `--user` service (`~/.config/systemd/user/codex-overload-fix.service`) with
 `Restart=always`; no root, no sudo. Options mirror macOS, plus `--linger` (or
 `loginctl enable-linger $USER`) so the service survives logout on a machine you reach over SSH.
+The same measured profile applies:
+
+```bash
+bash scripts/install-linux.sh --proxy http://127.0.0.1:7897 \
+  --max-attempts 60 --total-budget 600 --retry-after-cap 15 --image-budget 1048576
+```
+
 WSL2 and containers without `logind` get the unit plus a manual start command. Undo with
 `scripts/uninstall-linux.sh`.
 
@@ -419,7 +486,9 @@ manually and re-run the installer, or set the two entries yourself.
 Any OS with Python 3.9+ — no install script, no autostart:
 
 ```bash
-python3 relay/relay.py --port 8787 --log relay.log --max-attempts 30 --backoff-base 1 --backoff-max 8
+python3 relay/relay.py --port 8787 --log relay.log \
+  --max-attempts 60 --backoff-base 1 --backoff-max 8 \
+  --total-budget 600 --retry-after-cap 15 --image-budget 1048576
 ```
 
 Then set the same two config entries and restart Codex. The relay's own flags, with defaults:
@@ -429,12 +498,16 @@ Then set the same two config entries and restart Codex. The relay's own flags, w
 | `--port` | 8787 | Local listening port. |
 | `--upstream` | `chatgpt.com/backend-api/codex` | Upstream host, path prefix, or `http://host:port` for a plain local upstream. |
 | `--proxy` | none | HTTP proxy for the upstream connection. No machine-wide proxy changes. |
-| `--max-attempts` | 30 | Hard stop on attempts, so a turn cannot retry forever. |
-| `--total-budget` | 300 s | Total time across attempts. |
+| `--max-attempts` | 30 | Hard stop on attempts, so a turn cannot retry forever. The measured profile uses 60. |
+| `--total-budget` | 300 s | Total time across attempts. The measured profile uses 600 s. |
 | `--backoff-base` / `--backoff-max` | 1 s / 8 s | Exponential backoff bounds between attempts. |
-| `--retry-after-cap` | 30 s | Cap on embedded or HTTP `Retry-After` hints. |
+| `--retry-after-cap` | 30 s | Cap on embedded or HTTP `Retry-After` hints. The measured profile uses 15 s. |
 | `--commit-deadline` | 120 s | How long the stream head may be held while deciding to retry. |
 | `--prelude-limit` | 1 MiB | Maximum buffered SSE head before a conservative commit. |
+| `--image-budget` | 0 (off) | Image-byte budget for `/responses`; historical images become text markers, current-turn images become JPEG. The measured profile uses 1048576. |
+| `--image-max-edge` | 1280 | Longest edge when recompressing current-turn images. |
+| `--image-quality` | 85 | JPEG quality for current-turn images. |
+| `--image-min-bytes` | 65536 | Leave raw images smaller than this untouched. |
 | `--timeout` | 600 s | Socket/response timeout. |
 | `--stream-idle-timeout` | = `--timeout` | Close a stalled SSE stream without replaying the POST. |
 | `--log` | none | Log file. Records event types and size statistics, not payloads (older logs may contain fragments). |
@@ -497,9 +570,11 @@ procedure and success criteria are in [AGENTS.md](AGENTS.md); the Chinese mirror
 
 - **It does not touch your credentials.** Requests are forwarded with the headers Codex already sent,
   including your OAuth token. The relay never stores, logs, or transmits them anywhere else.
-- **It does not modify request bodies.** Byte-for-byte passthrough, including zstd-compressed bodies.
+- **It only rewrites bodies when you opt in.** With `--image-budget 0` (the default), request bodies
+  are byte-for-byte passthrough, including zstd-compressed bodies. With a positive budget, only
+  image parts in `/responses` are rewritten; auth headers and other JSON fields are preserved.
   Logs record event types and request-size statistics, not event payloads; logs from older releases
-  may contain fragments.
+  may contain fragments, and path log lines include the query string.
 - **It does not bypass a limit.** It retries a request the server declined to serve, using the
   official built-in provider endpoint override. It shares no credentials, uses no account pool, and
   has no third-party server in the middle. The only listener is on loopback.
@@ -508,7 +583,13 @@ procedure and success criteria are in [AGENTS.md](AGENTS.md); the Chinese mirror
 - **It edits one file, and only two entries in it.** The config splicer is upstream's; the backup and
   byte-identical uninstall are verified by `tests/test_configure_codex.py`.
 - **Account risk is not zero.** Any client that changes request timing is outside default behavior.
-  If you want to be conservative, lower `--max-attempts` to 10 and widen the backoff.
+  The measured profile (60 attempts, 600 s budget, 15 s cap) is deliberately more patient and sends
+  more retries than the conservative defaults (30/300/30). If you want to be conservative, keep the
+  defaults or lower `--max-attempts` to 10 and widen the backoff.
+- **Image rewriting has a context cost.** Historical images are removed, not summarized. If the model
+  needs to look at an old screenshot again, re-attach it in the current turn. Compression requires
+  Pillow; without Pillow, historical images are still dropped, but current-turn images are not
+  recompressed.
 
 <br>
 
@@ -524,7 +605,18 @@ procedure and success criteria are in [AGENTS.md](AGENTS.md); the Chinese mirror
   replay committed output.
 - **A client that ignores `openai_base_url`** or cannot fall back from WebSocket to HTTP/SSE. Then the
   relay is not in the path, and I will say so rather than claim a connection.
-- **Large threads staying small.** The relay does not shrink the payload; the free levers above do.
+- **The cloud executor.** `codex exec-server --remote ...` talks to the cloud directly and never
+  reaches `127.0.0.1:8787`; this relay cannot help that path.
+- **Large text and tool output.** `--image-budget` only touches images. A 27 MB
+  `custom_tool_call_output` stays 27 MB and is re-sent on every retry. The free levers above are
+  still needed.
+- **All image formats and metadata.** Only simple `data:image/png|jpeg|webp` URLs are handled.
+  GIF/SVG and `http(s)` image URLs are left alone; EXIF orientation, ICC profiles, and transparency
+  are not preserved; animated WebP may be flattened. Historical images are replaced, so the model
+  loses that visual context.
+- **Every path shape.** Normalization covers a leading `/v1` and a duplicated
+  `/backend-api/codex` only, and only for a Codex upstream. It does not rewrite Chat Completions
+  paths, trailing slashes, or absolute-form request targets.
 
 <br>
 

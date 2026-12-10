@@ -51,6 +51,26 @@ jobs:
           test ! -e "$HOME/Library/LaunchAgents/$LABEL.plist"
           echo "dry run wrote nothing"
 
+      - name: Measured profile reaches the plist
+        run: |
+          bash scripts/install-mac.sh --dry-run --no-config \
+            --max-attempts 60 --total-budget 600 --retry-after-cap 15 --image-budget 1048576 \
+            > /tmp/dry-profile.txt
+          grep -q -- '--max-attempts' /tmp/dry-profile.txt
+          grep -q '<string>60</string>' /tmp/dry-profile.txt
+          grep -q -- '--total-budget' /tmp/dry-profile.txt
+          grep -q '<string>600</string>' /tmp/dry-profile.txt
+          grep -q -- '--retry-after-cap' /tmp/dry-profile.txt
+          grep -q '<string>15</string>' /tmp/dry-profile.txt
+          grep -q -- '--image-budget' /tmp/dry-profile.txt
+          grep -q '<string>1048576</string>' /tmp/dry-profile.txt
+          if bash scripts/install-mac.sh --dry-run --no-config --retry-after-cap 0 \
+              >/tmp/invalid.txt 2>&1; then
+            echo "invalid retry cap was accepted" >&2
+            exit 1
+          fi
+          echo "measured profile and validation verified"
+
       - name: config.toml is edited safely, or not at all
         run: |
           mkdir -p "$CODEX_HOME"

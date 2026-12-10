@@ -32,9 +32,9 @@ Previously the relay committed after buffering 256 KiB, even if a large setup ev
 
 ## What to try / 实际处理建议
 
-Disable unused connectors/plugins and reduce large tool schemas where you control them. Starting a new conversation reduces history, but does not remove tools supplied by configuration. Compare sizes, retry hints and terminal outcomes before assuming another retry will help. The relay never edits tool definitions, request bodies, account credentials or chat databases. No automatic warning threshold is assigned to 200 KB: the available evidence does not establish one.
+Disable unused connectors/plugins and reduce large tool schemas where you control them. Starting a new conversation reduces history, but does not remove tools supplied by configuration. Compare sizes, retry hints and terminal outcomes before assuming another retry will help. The relay never edits tool definitions, account credentials or chat databases. Request bodies are byte-for-byte passthrough unless `--image-budget` is enabled; then only image parts are rewritten, and text/tool output is still untouched. No automatic warning threshold is assigned to 200 KB: the available evidence does not establish one.
 
-优先关闭未使用的连接器/插件；能控制工具定义时再精简 schema。开新会话只减少历史，不会移除配置携带的工具。结合体积、退避与结束状态判断，不要把重试成功当保证。中继不会自动修改工具定义、请求体、账号凭证或聊天数据库，也不会把 200 KB 写成通用报警阈值。
+优先关闭未使用的连接器/插件；能控制工具定义时再精简 schema。开新会话只减少历史，不会移除配置携带的工具。结合体积、退避与结束状态判断，不要把重试成功当保证。中继不会自动修改工具定义、账号凭证或聊天数据库。`--image-budget` 关闭时请求体逐字节透传；开启后只改写图片部分，文本和工具输出仍然不动。中继也不会把 200 KB 写成通用报警阈值。
 
 The October 23 findings and the November 16 Tibo post remain dated historical context; neither guarantees current behavior for every account. This change repairs the relay's handling of large echoes, not the upstream admission policy.
 

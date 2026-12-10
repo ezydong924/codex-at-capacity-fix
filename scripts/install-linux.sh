@@ -19,6 +19,10 @@ NO_AUTOSTART=0
 NO_CONFIG=0
 DRY_RUN=0
 LINGER=0
+MAX_ATTEMPTS=30
+TOTAL_BUDGET=300
+RETRY_AFTER_CAP=30
+IMAGE_BUDGET=0
 SERVICE="codex-overload-fix"
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 UNIT_PATH="$UNIT_DIR/$SERVICE.service"
@@ -36,6 +40,11 @@ usage: install-linux.sh [options]
   --proxy URL         Upstream proxy, e.g. http://127.0.0.1:7890
   --python-path PATH  Use this interpreter instead of the first python3 on PATH
   --state-dir DIR     Where the log lives
+  --max-attempts N    Retry attempts per request (default 30)
+  --total-budget SEC  Total retry time budget per request (default 300)
+  --retry-after-cap S Maximum upstream Retry-After wait (default 30)
+  --image-budget BYTES
+                      Shrink large image inputs to this byte budget (0 = off)
   --linger            Enable lingering so the relay survives logout
   --no-autostart      Write the unit but do not start or enable it
   --no-config         Do not edit config.toml; print the snippet to paste instead
@@ -54,6 +63,10 @@ while [ $# -gt 0 ]; do
         --no-autostart) NO_AUTOSTART=1; shift ;;
         --no-config)    NO_CONFIG=1; shift ;;
         --dry-run)      DRY_RUN=1; shift ;;
+        --max-attempts) [ $# -ge 2 ] || die "--max-attempts needs a value"; MAX_ATTEMPTS="$2"; shift 2 ;;
+        --total-budget) [ $# -ge 2 ] || die "--total-budget needs a value"; TOTAL_BUDGET="$2"; shift 2 ;;
+        --retry-after-cap) [ $# -ge 2 ] || die "--retry-after-cap needs a value"; RETRY_AFTER_CAP="$2"; shift 2 ;;
+        --image-budget) [ $# -ge 2 ] || die "--image-budget needs a value"; IMAGE_BUDGET="$2"; shift 2 ;;
         -h|--help)      usage; exit 0 ;;
         *)              die "unknown option: $1 (try --help)" ;;
     esac
@@ -85,6 +98,32 @@ fi
     || die "Python 3.9+ required; $PYTHON_PATH is $("$PYTHON_PATH" --version 2>&1)"
 ok "Python $("$PYTHON_PATH" -c 'import sys; print("%d.%d" % sys.version_info[:2])') at $PYTHON_PATH"
 
+"$PYTHON_PATH" - "$MAX_ATTEMPTS" "$TOTAL_BUDGET" "$RETRY_AFTER_CAP" "$IMAGE_BUDGET" <<'PY' \
+    || die "invalid retry/image option (see above)"
+import math, sys
+max_attempts, total_budget, retry_cap, image_budget = sys.argv[1:]
+try:
+    attempts = int(max_attempts)
+    image_bytes = int(image_budget)
+    budget = float(total_budget)
+    cap = float(retry_cap)
+except ValueError:
+    print("error: retry/image options must be numbers", file=sys.stderr)
+    raise SystemExit(1)
+if attempts < 1:
+    print("error: --max-attempts must be at least 1", file=sys.stderr)
+    raise SystemExit(1)
+if not math.isfinite(budget) or budget <= 0:
+    print("error: --total-budget must be a finite number greater than 0", file=sys.stderr)
+    raise SystemExit(1)
+if not math.isfinite(cap) or cap <= 0:
+    print("error: --retry-after-cap must be a finite number greater than 0", file=sys.stderr)
+    raise SystemExit(1)
+if image_bytes < 0:
+    print("error: --image-budget cannot be negative", file=sys.stderr)
+    raise SystemExit(1)
+PY
+
 LOG_PATH="$STATE_DIR/relay.log"
 
 relay_ready() {
@@ -105,8 +144,12 @@ PY
 # and CI all exercise exactly the same command line.
 relay_argv() {
     ARGV=("$PYTHON_PATH" "$RELAY" --port "$PORT" --log "$LOG_PATH"
-          --max-attempts 30 --backoff-base 1 --backoff-max 8
-          --total-budget 300 --commit-deadline 120 --identity-file "$IDENTITY_FILE")
+          --max-attempts "$MAX_ATTEMPTS" --backoff-base 1 --backoff-max 8
+          --total-budget "$TOTAL_BUDGET" --commit-deadline 120
+          --retry-after-cap "$RETRY_AFTER_CAP" --identity-file "$IDENTITY_FILE")
+    if [ "$IMAGE_BUDGET" -gt 0 ]; then
+        ARGV+=(--image-budget "$IMAGE_BUDGET")
+    fi
     if [ -n "$PROXY" ]; then
         ARGV+=(--proxy "$PROXY")
     fi
@@ -129,7 +172,7 @@ emit_unit() {
     cat <<EOF
 [Unit]
 Description=Codex overload retry relay
-Documentation=https://github.com/NewBeeM4n/codex-overload-fix
+Documentation=https://github.com/ezydong924/codex-at-capacity-fix
 # No After=/Wants=network-online.target here. That target belongs to the system
 # manager; a --user manager does not pull it in and has no equivalent, so the
 # lines would be inert while looking like real ordering. Restart=always is what
