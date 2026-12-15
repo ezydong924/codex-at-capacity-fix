@@ -11,7 +11,7 @@
 
 <p align="center"><a href="#the-short-version">Short version</a> · <a href="#the-error-in-one-paragraph">What the error is</a> · <a href="#the-debt-newbeem4ns-relay">The debt</a> · <a href="#the-part-that-still-failed-for-me">What still failed</a> · <a href="#upstream-vs-this-build">Benchmark</a> · <a href="#install">Install</a> · <a href="#if-it-still-fails">Troubleshooting</a> · <a href="AGENTS.md">AI runbook</a> · <a href="docs/fix-runbook.zh-CN.md">中文手册</a></p>
 
-<p align="center"><a href="README.zh-CN.md">简体中文</a></p> <p align="center"><strong>Before:</strong> Reconnecting… /5, then “Selected model is at capacity” — <code>stream ended: eof</code>.<br><strong>After:</strong> the hidden overload is detected and retried before any output, and the stream completes.</p>
+<p align="center"><a href="README.zh-CN.md">简体中文</a></p> <p align="center"><strong>Before:</strong> Reconnecting… /5, then “Selected model is at capacity” — <code>stream ended: eof</code>.<br><strong>After:</strong> the hidden overload is detected and retried before any output, and the stream completes.</p> <p align="center"><sub>If this saved your session, a star helps others find it. ⭐</sub></p>
 
 <br>
 
