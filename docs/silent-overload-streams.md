@@ -32,6 +32,10 @@ old code deliberately did not replay EOF. The problem is that the prelude contai
 **placeholder** events — nothing had been shown to the user — and the relay had already
 treated those as real output.
 
+Header-less streams are inspected as SSE, and that inspection continues after
+committing, so `terminal=` distinguishes normal completion, a silent drop and a
+post-commit overload there too.
+
 ## Why the old relay forwarded a dead stream
 
 Two independent paths led to the same outcome.
