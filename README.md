@@ -13,6 +13,8 @@
 
 <p align="center"><a href="README.zh-CN.md">简体中文</a></p> <p align="center"><strong>Before:</strong> Reconnecting… /5, then “Selected model is at capacity” — <code>stream ended: eof</code>.<br><strong>After:</strong> the hidden overload is detected and retried before any output, and the stream completes.</p> <p align="center"><sub>If this saved your session, a star helps others find it. ⭐</sub></p>
 
+<p align="center"><img alt="Usage since release: 184 clones by 115 unique cloners, 149 views by 64 unique visitors (Dec 9-15, 2026)" src="docs/usage.svg" width="760"></p>
+
 <br>
 
 > This is a stopgap, not a cure. It suppresses the interruption; it does not create server capacity,
