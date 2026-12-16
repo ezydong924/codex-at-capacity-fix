@@ -189,6 +189,29 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(self.request()[2], payload)
         self.assertEqual(MockUpstream.calls, 1)
 
+    def test_empty_content_type_stream_logs_completion_terminal(self):
+        payload = event({'type': 'response.completed'})
+        MockUpstream.queued = [(200, '', payload)]
+        relay.ARGS.max_attempts = 3
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status, _, body = self.request()
+        self.assertEqual((status, body, MockUpstream.calls), (200, payload, 1))
+        self.assertIn('stream ended: eof; terminal=response.completed', output.getvalue())
+
+    def test_empty_content_type_post_commit_overload_logs_code(self):
+        delta = event({'type': 'response.output_text.delta', 'delta': 'test'})
+        overload = event({'type': 'error', 'error': {'code': 'server_is_overloaded'}})
+        payload = delta + overload
+        MockUpstream.queued = [(200, '', payload)]
+        relay.ARGS.max_attempts = 3
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            status, _, body = self.request()
+        self.assertEqual((status, body, MockUpstream.calls), (200, payload, 1))
+        self.assertIn('terminal=error', output.getvalue())
+        self.assertIn('code=server_is_overloaded', output.getvalue())
+
     def test_placeholder_output_events_do_not_commit_before_output(self):
         placeholders = (
             event({'type': 'response.output_item.added', 'item': {
