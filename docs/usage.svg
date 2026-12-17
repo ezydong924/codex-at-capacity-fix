@@ -1,31 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="340" viewBox="0 0 760 340" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
-<rect width="760" height="340" rx="12" fill="#0d1117"/>
-<text x="56" y="34" font-size="17" font-weight="600" fill="#e6edf3">Usage since release (cumulative)</text>
-<text x="56" y="54" font-size="12" fill="#8b949e">Dec 9–15, 2026 · 115 unique cloners · 64 unique visitors</text>
-<line x1="56" y1="292.0" x2="670" y2="292.0" stroke="#21262d"/>
-<text x="48" y="296.0" font-size="11" fill="#8b949e" text-anchor="end">0</text>
-<line x1="56" y1="235.0" x2="670" y2="235.0" stroke="#21262d"/>
-<text x="48" y="239.0" font-size="11" fill="#8b949e" text-anchor="end">50</text>
-<line x1="56" y1="178.0" x2="670" y2="178.0" stroke="#21262d"/>
-<text x="48" y="182.0" font-size="11" fill="#8b949e" text-anchor="end">100</text>
-<line x1="56" y1="121.0" x2="670" y2="121.0" stroke="#21262d"/>
-<text x="48" y="125.0" font-size="11" fill="#8b949e" text-anchor="end">150</text>
-<line x1="56" y1="64.0" x2="670" y2="64.0" stroke="#21262d"/>
-<text x="48" y="68.0" font-size="11" fill="#8b949e" text-anchor="end">200</text>
-<path d="M56.0,203.1 C73.1,194.3 124.2,162.0 158.3,150.6 C192.4,139.2 226.6,138.3 260.7,134.7 C294.8,131.1 328.9,131.5 363.0,129.0 C397.1,126.5 431.2,122.1 465.3,119.9 C499.4,117.6 533.6,121.6 567.7,115.3 C601.8,109.0 652.9,87.8 670.0,82.2 L670.0,292.0 L56.0,292.0 Z" fill="#3fb950" opacity="0.15"/>
-<path d="M56.0,256.7 C73.1,253.2 124.2,241.3 158.3,236.1 C192.4,231.0 226.6,230.2 260.7,225.9 C294.8,221.5 328.9,217.3 363.0,209.9 C397.1,202.5 431.2,187.7 465.3,181.4 C499.4,175.2 533.6,182.2 567.7,172.3 C601.8,162.4 652.9,130.5 670.0,122.1 L670.0,292.0 L56.0,292.0 Z" fill="#58a6ff" opacity="0.12"/>
-<path d="M56.0,203.1 C73.1,194.3 124.2,162.0 158.3,150.6 C192.4,139.2 226.6,138.3 260.7,134.7 C294.8,131.1 328.9,131.5 363.0,129.0 C397.1,126.5 431.2,122.1 465.3,119.9 C499.4,117.6 533.6,121.6 567.7,115.3 C601.8,109.0 652.9,87.8 670.0,82.2" fill="none" stroke="#3fb950" stroke-width="3" stroke-linecap="round"/>
-<circle cx="670.0" cy="82.2" r="4.5" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
-<path d="M56.0,256.7 C73.1,253.2 124.2,241.3 158.3,236.1 C192.4,231.0 226.6,230.2 260.7,225.9 C294.8,221.5 328.9,217.3 363.0,209.9 C397.1,202.5 431.2,187.7 465.3,181.4 C499.4,175.2 533.6,182.2 567.7,172.3 C601.8,162.4 652.9,130.5 670.0,122.1" fill="none" stroke="#58a6ff" stroke-width="3" stroke-linecap="round"/>
-<circle cx="670.0" cy="122.1" r="4.5" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
-<text x="56.0" y="316" font-size="11" fill="#8b949e" text-anchor="middle">12/09</text>
-<text x="158.3" y="316" font-size="11" fill="#8b949e" text-anchor="middle">12/10</text>
-<text x="260.7" y="316" font-size="11" fill="#8b949e" text-anchor="middle">12/11</text>
-<text x="363.0" y="316" font-size="11" fill="#8b949e" text-anchor="middle">12/12</text>
-<text x="465.3" y="316" font-size="11" fill="#8b949e" text-anchor="middle">12/13</text>
-<text x="567.7" y="316" font-size="11" fill="#8b949e" text-anchor="middle">12/14</text>
-<text x="670.0" y="316" font-size="11" fill="#8b949e" text-anchor="middle">12/15</text>
-<text x="682.0" y="86.2" font-size="14" font-weight="700" fill="#3fb950">184 clones</text>
-<text x="682.0" y="126.1" font-size="14" font-weight="700" fill="#58a6ff">149 views</text>
-<text x="56" y="328" font-size="10" fill="#6e7681">Source: GitHub Traffic (owner view), captured Dec 16, 2026. Clones are a usage proxy, not a count of fixed sessions.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="360" viewBox="0 0 760 360" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3fb950" stop-opacity=".28"/><stop offset="1" stop-color="#3fb950" stop-opacity="0"/></linearGradient><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#58a6ff" stop-opacity=".22"/><stop offset="1" stop-color="#58a6ff" stop-opacity="0"/></linearGradient></defs>
+<rect width="760" height="360" rx="14" fill="#0d1117"/>
+<text x="64" y="38" font-size="18" font-weight="700" fill="#e6edf3">Cumulative usage since release</text>
+<text x="64" y="59" font-size="12.5" fill="#8b949e">Dec 8–16, 2026 · starts at 0 · 131 unique cloners · 68 unique visitors</text>
+<line x1="64" y1="292.0" x2="646" y2="292.0" stroke="#21262d"/><text x="54" y="296.0" font-size="11" fill="#8b949e" text-anchor="end">0</text>
+<line x1="64" y1="248.8" x2="646" y2="248.8" stroke="#21262d"/><text x="54" y="252.8" font-size="11" fill="#8b949e" text-anchor="end">50</text>
+<line x1="64" y1="205.6" x2="646" y2="205.6" stroke="#21262d"/><text x="54" y="209.6" font-size="11" fill="#8b949e" text-anchor="end">100</text>
+<line x1="64" y1="162.4" x2="646" y2="162.4" stroke="#21262d"/><text x="54" y="166.4" font-size="11" fill="#8b949e" text-anchor="end">150</text>
+<line x1="64" y1="119.2" x2="646" y2="119.2" stroke="#21262d"/><text x="54" y="123.2" font-size="11" fill="#8b949e" text-anchor="end">200</text>
+<line x1="64" y1="76.0" x2="646" y2="76.0" stroke="#21262d"/><text x="54" y="80.0" font-size="11" fill="#8b949e" text-anchor="end">250</text>
+<path d="M64.0,292.0 L136.8,224.6 L209.5,184.9 L282.2,172.8 L355.0,168.4 L427.8,161.5 L500.5,158.1 L573.2,133.0 L646.0,104.5 L646,292 L64,292 Z" fill="url(#g)"/>
+<path d="M64.0,292.0 L136.8,265.2 L209.5,249.7 L282.2,241.9 L355.0,229.8 L427.8,208.2 L500.5,201.3 L573.2,163.3 L646.0,133.0 L646,292 L64,292 Z" fill="url(#b)"/>
+<polyline points="64.0,292.0 136.8,224.6 209.5,184.9 282.2,172.8 355.0,168.4 427.8,161.5 500.5,158.1 573.2,133.0 646.0,104.5" fill="none" stroke="#3fb950" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="64.0" cy="292.0" r="4" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<circle cx="136.8" cy="224.6" r="3" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<circle cx="209.5" cy="184.9" r="3" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<circle cx="282.2" cy="172.8" r="3" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<circle cx="355.0" cy="168.4" r="3" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<circle cx="427.8" cy="161.5" r="3" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<circle cx="500.5" cy="158.1" r="3" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<circle cx="573.2" cy="133.0" r="3" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<circle cx="646.0" cy="104.5" r="4" fill="#0d1117" stroke="#3fb950" stroke-width="2.5"/>
+<polyline points="64.0,292.0 136.8,265.2 209.5,249.7 282.2,241.9 355.0,229.8 427.8,208.2 500.5,201.3 573.2,163.3 646.0,133.0" fill="none" stroke="#58a6ff" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="64.0" cy="292.0" r="4" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<circle cx="136.8" cy="265.2" r="3" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<circle cx="209.5" cy="249.7" r="3" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<circle cx="282.2" cy="241.9" r="3" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<circle cx="355.0" cy="229.8" r="3" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<circle cx="427.8" cy="208.2" r="3" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<circle cx="500.5" cy="201.3" r="3" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<circle cx="573.2" cy="163.3" r="3" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<circle cx="646.0" cy="133.0" r="4" fill="#0d1117" stroke="#58a6ff" stroke-width="2.5"/>
+<text x="64.0" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/08</text>
+<text x="136.8" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/09</text>
+<text x="209.5" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/10</text>
+<text x="282.2" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/11</text>
+<text x="355.0" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/12</text>
+<text x="427.8" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/13</text>
+<text x="500.5" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/14</text>
+<text x="573.2" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/15</text>
+<text x="646.0" y="318" font-size="11" fill="#8b949e" text-anchor="middle">12/16</text>
+<text x="660" y="109.5" font-size="15" font-weight="700" fill="#3fb950">217</text>
+<text x="660" y="126.5" font-size="11" fill="#8b949e">clones</text>
+<text x="660" y="138.0" font-size="15" font-weight="700" fill="#58a6ff">184</text>
+<text x="660" y="155.0" font-size="11" fill="#8b949e">views</text>
+<text x="144.8" y="212.6" font-size="11" fill="#3fb950">78 clones on day 1</text>
+<text x="64" y="342" font-size="10.5" fill="#6e7681">Source: GitHub Traffic (owner view), captured Dec 17, 2026. Clones are a usage proxy, not a count of fixed sessions.</text>
 </svg>
