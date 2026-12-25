@@ -13,7 +13,9 @@
 
 <p align="center"><a href="README.zh-CN.md">简体中文</a></p> <p align="center"><strong>Before:</strong> Reconnecting… /5, then “Selected model is at capacity” — <code>stream ended: eof</code>.<br><strong>After:</strong> the hidden overload is detected and retried before any output, and the stream completes.</p> <p align="center"><sub>If this saved your session, a star helps others find it. ⭐</sub></p>
 
-<p align="center"><img alt="Usage since release: 217 clones by 131 unique cloners, 184 views by 68 unique visitors (Dec 8-16, 2026)" src="docs/usage.svg?v=20261216" width="760"></p>
+<p align="center"><img alt="Usage since release: 283 clones by 170 unique cloners, 266 views by 91 unique visitors (Dec 8-22, 2026)" src="docs/usage.svg?v=20261222" width="760"></p>
+
+> ✅ **Merged upstream**: this fix was merged into [NewBeeM4n/codex-overload-fix](https://github.com/NewBeeM4n/codex-overload-fix/pull/12) on Dec 25, 2026 and shipped in v1.6.0. If you use the upstream project, you already have it.
 
 <br>
 
